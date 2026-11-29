@@ -1,4 +1,5 @@
 // BF_SERVER_BLOCK_v122a_SILO_SOURCE_FIXES_v1 — silo from getSilo(res) at every read site
+import { reachFilterSql } from "../services/crm/reachFilter.js"; // BF_SERVER_CRM_REACH_FILTER_v1
 import { Router } from "express";
 import { pushContactToOutlook } from "../modules/o365/contactSync.js"; // BF_SERVER_BLOCK_v_CONTACTS_OUTLOOK_SYNC_v1
 import { requireAuth, requireCapability } from "../middleware/auth.js";
@@ -427,6 +428,9 @@ router.get("/contacts", safeHandler(async (req: any, res: any) => {
   const marketingFilter = String(req.query.marketing ?? "").trim().toLowerCase();
   if (marketingFilter === "yes" || marketingFilter === "true") where.push("COALESCE(c.marketing_contact, true) = true");
   if (marketingFilter === "no" || marketingFilter === "false") where.push("COALESCE(c.marketing_contact, true) = false");
+  // BF_SERVER_CRM_REACH_FILTER_v1 (Todd 2026-11-29: "filter the CRM so I can see all without an email and or a phone").
+  const reachSql = reachFilterSql(String(req.query.reach ?? ""), "c.email", "c.phone");
+  if (reachSql) where.push(reachSql);
 
   // BF_SERVER_CONTACTS_COMPANY_FILTER_v1 — the portal company page requests a single company's
   // people via ?companyId=<uuid>. Without this filter the endpoint ignored companyId and returned
