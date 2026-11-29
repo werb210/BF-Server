@@ -223,7 +223,8 @@ export async function createFollowUpTasks(db: Db, task: (owner: string, silo: st
       : `${row.reply_kind ? `Reply type: ${row.reply_kind}. ` : ""}${row.reply_snippet ? `They wrote: "${String(row.reply_snippet).slice(0, 300)}". ` : ""}${row.phone ? `Phone: ${row.phone}. ` : ""}Open Marketing > Outreach.`;
     const res = await task(String(row.owner_user_id), String(row.silo), title, notes, String(row.contact_id)).catch(() => ({ ok: false }));
     if (!res.ok) continue;
-    await db.query(`UPDATE crm_engagement SET task_for = $2 WHERE contact_id = $1`, [row.contact_id, row.trig]);
+    // Set from the row itself: a JS Date round-trip drops microseconds, never matched, and re-made the task every tick.
+    await db.query(`UPDATE crm_engagement SET task_for = GREATEST(replied_at, booked_at) WHERE contact_id = $1`, [row.contact_id]);
     n += 1;
   }
   return n;
