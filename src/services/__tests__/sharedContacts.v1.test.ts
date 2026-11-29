@@ -98,6 +98,23 @@ describe("loading a list", () => {
     expect(db.calls.some((s) => /INSERT INTO contacts[\s\S]*'BF', 'other'/.test(s))).toBe(false);
     expect(out.routed.BF).toBe(0);
   });
+  it("puts brokers with only a phone in the KS CRM too, without the list tag (BF_SERVER_KS_CRM_NO_EMAIL_v1)", async () => {
+    const db = fakeDb();
+    const fetch = vi.fn(async (url: string) => ({ ok: true, status: 200, json: async () => (url.endsWith("/auth/exchange") ? { token: "ops" } : { ok: true }) }));
+    const out: any = await importSharedList(db as any, { fetch, biUrl: "https://bi", ksOpsUrl: "https://ks", staffToken: "bf" }, {
+      list_name: "Combined list 2026-11-29", kind: "broker", only: null, created_by: null,
+      companies: [{ name: "Phone Only Leasing", address_country: "US", address_state: "TX" }],
+      contacts: [{ name: "Pat Lee", company_name: "Phone Only Leasing", phone: "555-0100", address_country: "US", address_state: "TX" }],
+    });
+    const i = db.calls.findIndex((s) => /INSERT INTO contacts[\s\S]*'KS', 'other'/.test(s));
+    expect(i).toBeGreaterThan(-1);
+    expect(db.params[i]![0]).toBe("Pat Lee");
+    expect(db.params[i]![10]).toEqual(["broker"]);
+    expect(db.calls.some((s) => /lower\(btrim\(name\)\) = lower\(\$1\)/.test(s))).toBe(true);
+    const co = db.calls.findIndex((s) => s.includes("INSERT INTO companies"));
+    expect(db.params[co]![7]).toEqual(["broker"]);
+    expect(out.ks_crm).toEqual({ people: 1, errors: 0 });
+  });
   it("keeps going when one silo fails, and says which", async () => {
     const db = fakeDb();
     const err = vi.spyOn(console, "error").mockImplementation(() => {});

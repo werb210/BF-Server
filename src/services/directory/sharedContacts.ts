@@ -243,14 +243,21 @@ async function upsertCrmCompany(db: Q, silo: "BF" | "KS", r: Row, tags: string[]
 }
 
 /** BF_SERVER_KS_CRM_FROM_LISTS_v1 - Keystone's people now live in the KS CRM (silo KS companies and contacts), where
- *  Keystone email flows find them. Each Keystone row also lands there: the firm (by name) and, with an email, the
- *  person (by email), tagged with the list. Records only - nobody is emailed; flows still skip anyone suppressed. */
-async function upsertKsCrm(db: Q, r: Row, listTag: string): Promise<string | null> {
-  const tags = ["broker", listTag];
+ *  Keystone email flows find them. Each Keystone row also lands there: the firm (by name) and the person (by email,
+ *  or by name at that firm when there is no email). Records only - nobody is emailed; flows still skip anyone suppressed.
+ *  BF_SERVER_KS_CRM_NO_EMAIL_v1 (Todd 2026-11-29: "more brokers in the BI than in the KS CRM") - people with only a phone
+ *  now come in too, as they do in Boreal Risk Management, and the list name is no longer added as a tag. */
+async function upsertKsCrm(db: Q, r: Row, _listTag: string): Promise<string | null> {
+  const tags = ["broker"];
   const companyId = await upsertCrmCompany(db, "KS", r, tags);
   const p = r.person;
-  if (!p?.email) return null;
-  const found = (await db.query(`SELECT id FROM contacts WHERE silo = 'KS' AND lower(email) = $1 AND merged_into_id IS NULL LIMIT 1`, [p.email])).rows[0];
+  const name = String(p?.name ?? "").trim();
+  if (!p || (!p.email && (!name || name === "0" || name.toLowerCase() === String(r.company ?? "").trim().toLowerCase()))) return null;
+  const found = (p.email
+    ? await db.query(`SELECT id FROM contacts WHERE silo = 'KS' AND lower(email) = $1 AND merged_into_id IS NULL LIMIT 1`, [p.email])
+    : await db.query(
+      `SELECT id FROM contacts WHERE silo = 'KS' AND merged_into_id IS NULL AND lower(btrim(name)) = lower($1)
+          AND lower(btrim(coalesce(company_name, ''))) = lower(btrim(coalesce($2, ''))) LIMIT 1`, [name, r.company])).rows[0];
   if (found) {
     await db.query(
       `UPDATE contacts SET tags = (SELECT array_agg(DISTINCT t) FROM unnest(coalesce(tags, '{}') || $2::text[]) t),
