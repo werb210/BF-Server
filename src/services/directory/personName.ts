@@ -30,7 +30,10 @@ export function isTitle(v: string): boolean {
 export function isPlaceholder(v: string): boolean {
   const s = v.trim();
   return !s || /^\(.*\)$/.test(s) || /@/.test(s) || /^(https?:\/\/|www\.)/i.test(s) || /\.(com|org|net|ca|bank)(\/|$)/i.test(s)
-    || /^(unknown|n\/?a|none|tbd|name not found|no name)$/i.test(s);
+    || /^(unknown|n\/?a|none|tbd|name not found|no name)$/i.test(s)
+    // BF_SERVER_BRAND_NOT_A_NAME_v1 (Todd 2026-11-29: "Those are not contact names") - a list once put its "Market for"
+    // column ("PGI", "PGI + Keystone") in the name column, and a bare "0".
+    || /^(0|pgi|keystone|ks|bf|bi|boreal( financial| risk management)?)(\s*[+&,/]\s*(pgi|keystone|ks|bf|bi|boreal))*$/i.test(s);
 }
 
 /** The person's name and title from a list row's name and title columns. name is null when the row names no person. */

@@ -23,3 +23,12 @@ describe("splitNameTitle", () => {
 });
 
 
+
+describe("brand labels are not names (BF_SERVER_BRAND_NOT_A_NAME_v1)", () => {
+  it("drops PGI, PGI + Keystone and 0 from the name and keeps the title", () => {
+    expect(splitNameTitle("PGI + Keystone", "Founder & CEO")).toEqual({ name: null, title: "Founder & CEO" });
+    expect(splitNameTitle("PGI", null).name).toBeNull();
+    expect(splitNameTitle("0", null).name).toBeNull();
+    expect(splitNameTitle("Pgia Smith", null).name).toBe("Pgia Smith");
+  });
+});
