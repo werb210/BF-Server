@@ -81,7 +81,10 @@ export async function loadWatchlistPepper(env: NodeJS.ProcessEnv = process.env, 
 
 export function startWatchlistPepperLoader(env: NodeJS.ProcessEnv = process.env): { stop: () => void } {
   let timer: ReturnType<typeof setTimeout> | null = null;
-  const run = async () => { if (!(await loadWatchlistPepper(env))) { timer = setTimeout(run, 60 * 60_000); timer.unref?.(); } };
+  let tries = 0;
+  // Hourly until it works, for a day at most (the fraud screen says the link is not ready meanwhile).
+  const run = async () => { if (!(await loadWatchlistPepper(env)) && ++tries < 24) { timer = setTimeout(run, 60 * 60_000); timer.unref?.(); } };
+  if (!opsConfig(env) || String(env.KS_WATCHLIST_PEPPER ?? "").trim()) return { stop: () => undefined };
   timer = setTimeout(run, 30_000); timer.unref?.();
   return { stop: () => { if (timer) clearTimeout(timer); } };
 }
