@@ -5,7 +5,9 @@
 //   KS_OPS_KEY      shared secret, sent as X-KS-Ops-Key
 // Every call is best effort: a failure is returned (and logged by the caller), never thrown.
 
-export type OpsConfig = { url: string; licenseeId: string; key: string };
+// BF_SERVER_WATCHLIST_BF_LINK_v1 (Todd 2026-11-30) - without KS_LICENSEE_ID / KS_OPS_KEY, Boreal joins as KS-Ops' house
+// member through the key it already shares with KS-Ops for the Keystone CRM (KS_OPS_CRM_KEY): {KS_OPS_URL}/api/bf/watchlist.
+export type OpsConfig = { url: string; licenseeId: string | null; key: string; base: string; mode: "licensee" | "house" };
 export type OpsFetch = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) =>
   Promise<{ ok: boolean; status: number; json: () => Promise<any>; text: () => Promise<string> }>;
 
@@ -13,13 +15,15 @@ export type OpsResult = { ok: true; status: number; body: any } | { ok: false; s
 
 export const OPS_TIMEOUT_MS = 15_000;
 
-/** The link settings, or null when any of the three is missing. */
+/** The link settings: a licensee's own key, else Boreal's CRM key with KS-Ops, else null. */
 export function opsConfig(env: NodeJS.ProcessEnv = process.env): OpsConfig | null {
-  const url = String(env.KS_OPS_URL ?? "").trim().replace(/\/+$/, "");
+  const url = (String(env.KS_OPS_URL ?? "").trim() || "https://ops.keystonecrm.online").replace(/\/+$/, "");
   const licenseeId = String(env.KS_LICENSEE_ID ?? "").trim();
   const key = String(env.KS_OPS_KEY ?? "").trim();
-  if (!url || !licenseeId || !key) return null;
-  return { url, licenseeId, key };
+  if (licenseeId && key) return { url, licenseeId, key, base: `${url}/api/licensees/${encodeURIComponent(licenseeId)}`, mode: "licensee" };
+  const crmKey = String(env.KS_OPS_CRM_KEY ?? "").trim();
+  if (crmKey) return { url, licenseeId: null, key: crmKey, base: `${url}/api/bf/watchlist`, mode: "house" };
+  return null;
 }
 
 /** POST {KS_OPS_URL}/api/licensees/{KS_LICENSEE_ID}/{path} with the ops key. */
@@ -34,7 +38,7 @@ export async function postToOps(
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), OPS_TIMEOUT_MS);
   try {
-    const r = await doFetch(`${cfg.url}/api/licensees/${encodeURIComponent(cfg.licenseeId)}/${path}`, {
+    const r = await doFetch(`${cfg.base}/${cfg.mode === "house" ? path.replace(/^watchlist\//, "") : path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-KS-Ops-Key": cfg.key },
       body: JSON.stringify(body ?? {}),
@@ -53,4 +57,31 @@ export async function postToOps(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** BF_SERVER_WATCHLIST_BF_LINK_v1 - fetch the network watchlist key from KS-Ops and keep it in this process's settings
+ *  (KS_WATCHLIST_PEPPER), so nobody copies it by hand. Does nothing when the key is already set. */
+export async function loadWatchlistPepper(env: NodeJS.ProcessEnv = process.env, fetchImpl: OpsFetch | ((u: string, i: any) => Promise<any>) = globalThis.fetch as any): Promise<boolean> {
+  if (String(env.KS_WATCHLIST_PEPPER ?? "").trim()) return true;
+  const cfg = opsConfig(env);
+  if (!cfg) return false;
+  try {
+    const r = await (fetchImpl as any)(`${cfg.base}/${cfg.mode === "house" ? "config" : "watchlist/config"}`, { method: "GET", headers: { "X-KS-Ops-Key": cfg.key } });
+    if (!r.ok) { console.warn("[fraud-ops-link] watchlist key not available", { status: r.status }); return false; }
+    const body = await r.json().catch(() => null);
+    const pepper = String(body?.pepper ?? "").trim();
+    if (pepper.length < 16) return false;
+    env.KS_WATCHLIST_PEPPER = pepper;
+    return true;
+  } catch (err) {
+    console.warn("[fraud-ops-link] watchlist key fetch failed", { message: (err as Error)?.message });
+    return false;
+  }
+}
+
+export function startWatchlistPepperLoader(env: NodeJS.ProcessEnv = process.env): { stop: () => void } {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const run = async () => { if (!(await loadWatchlistPepper(env))) { timer = setTimeout(run, 60 * 60_000); timer.unref?.(); } };
+  timer = setTimeout(run, 30_000); timer.unref?.();
+  return { stop: () => { if (timer) clearTimeout(timer); } };
 }
