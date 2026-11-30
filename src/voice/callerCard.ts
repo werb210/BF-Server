@@ -137,8 +137,9 @@ export function clientParameters(card: CallerCard | null): Array<{ name: string;
  * Adds a <Client> to a <Dial>. With a matched caller (or noun attributes) it uses the <Identity> + <Parameter> form;
  * otherwise the plain <Client>identity</Client> it always was.
  */
-export function dialClient(dial: any, identity: string, card: CallerCard | null, attrs: Record<string, unknown> = {}): void {
-  const params = clientParameters(card);
+export function dialClient(dial: any, identity: string, card: CallerCard | null, attrs: Record<string, unknown> = {}, extra: Array<{ name: string; value: string }> = []): void {
+  // BF_SERVER_LINE_LABELS_v1 - extra <Parameter>s (the line the caller dialled) ride along with the caller card.
+  const params = [...clientParameters(card), ...extra.filter((p) => p.value)];
   if (!params.length) {
     if (Object.keys(attrs).length) dial.client(attrs, identity);
     else dial.client(identity);

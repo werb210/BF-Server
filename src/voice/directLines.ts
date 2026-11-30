@@ -99,6 +99,15 @@ export async function siloForLineNumber(q: Q, to: unknown): Promise<string | nul
   return null;
 }
 
+// BF_SERVER_LINE_LABELS_v1 (Todd 2026-11-30: "there was no way to tell which incoming line was called") - the business
+// a caller dialled, from the number they called: a business's own line, else the main line (Boreal Financial).
+export const LINE_LABELS: Record<string, string> = { BF: "Boreal Financial", BI: "Boreal Risk Management", SLF: "Site Level Financial", KS: "Keystone" };
+export async function lineForCall(q: Q, to: unknown): Promise<{ silo: string; label: string }> {
+  let silo = "BF";
+  try { silo = (await siloForLineNumber(q, to)) ?? "BF"; } catch (err: any) { console.warn("[voice] line lookup failed", { message: err?.message }); }
+  return { silo, label: LINE_LABELS[silo] ?? LINE_LABELS.BF };
+}
+
 /** Caller ID for a call made in a business: that business's own line when it has one, else the staff rule. */
 export async function callerIdForCall(q: Q, userId: unknown, silo: unknown): Promise<string> {
   try {

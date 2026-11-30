@@ -171,7 +171,7 @@ export async function ringQueue(v: any, req: Request, queue: KsQueue): Promise<v
     ...recordingDialAttrs(rec),
   });
   const legName = rec ?? (callSid ? inboundRecordName(callSid) : null);
-  for (const m of ring) dialClient(dial, m.identity, card, legStatusAttrs(legName, m.identity));
+  for (const m of ring) dialClient(dial, m.identity, card, legStatusAttrs(legName, m.identity), [{ name: "line", value: "Keystone" }, { name: "lineSilo", value: "KS" }]); // BF_SERVER_LINE_LABELS_v1
 }
 
 router.post("/no-answer", twilioWebhookValidation, safeHandler(async (req: Request, res: Response) => {
@@ -222,7 +222,7 @@ export async function afterKsVoicemail(a: { queue: KsQueue; callSid: string; rec
   const matched = await matchKsCallerSafe(pool, a.from);
   const { enrichAndDistributeVoicemail } = await import("../modules/voice/voicemailEnrich.service.js");
   await enrichAndDistributeVoicemail({
-    callSid: a.callSid, recordingSid: a.recordingSid, recordingUrl: a.recordingUrl, durationSeconds: a.duration, fromNumber: a.from, staffUserId: null,
+    callSid: a.callSid, recordingSid: a.recordingSid, recordingUrl: a.recordingUrl, durationSeconds: a.duration, fromNumber: a.from, staffUserId: null, silo: "KS",
   });
   const vm = await pool.query(
     `SELECT transcript, contact_id::text AS contact_id, coalesce(blob_url, recording_url) AS url FROM voicemails WHERE recording_sid = $1 LIMIT 1`,

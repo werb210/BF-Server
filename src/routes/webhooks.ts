@@ -747,6 +747,7 @@ router.post("/twilio/voicemail", twilioWebhookValidation, safeHandler(async (req
     durationSeconds,
     fromNumber: fromNum,
     staffUserId: vmStaffUserId,
+    silo: await (await import("../voice/directLines.js")).lineForCall(pool, req.body?.To).then((l) => l.silo).catch(() => null), // BF_SERVER_LINE_LABELS_v1
   }).catch((e: any) =>
     console.error("voicemail_enrich_failed", { call_sid: callSid, error: e?.message ?? String(e) }),
   );

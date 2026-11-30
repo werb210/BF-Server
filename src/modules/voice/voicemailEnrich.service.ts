@@ -137,11 +137,13 @@ export async function enrichAndDistributeVoicemail(params: {
   // values must be carried over from the reception webhook.
   fromNumber?: string | null;
   staffUserId?: string | null;
+  // BF_SERVER_LINE_LABELS_v1 - the business whose line was called; IVR calls have no call_logs row to say so.
+  silo?: string | null;
 }): Promise<void> {
   const { callSid, recordingSid, recordingUrl } = params;
   const initialClientId = params.clientId ?? null;
   const callLog = await findCallLogByTwilioSid(callSid).catch(() => null);
-  const silo = callLog?.silo || "BF";
+  const silo = params.silo || callLog?.silo || "BF";
   const fromNumber = params.fromNumber || callLog?.from_number || callLog?.phone_number || "";
   // BF_SERVER_v817_DIALER_MESSAGING - name "client:..." callers instead of showing the raw identity.
   const clientCaller = await resolveClientIdentityCaller(fromNumber);
