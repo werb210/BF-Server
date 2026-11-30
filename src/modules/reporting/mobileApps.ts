@@ -4,6 +4,7 @@
 // are not connected yet: the report says so instead of showing zeros.
 import { pool } from "../../db.js";
 import { appleStoreEntry } from "./appStoreDownloads.js";
+import { googleStoreEntry } from "./playDownloads.js";
 
 export const DEVICES = ["iphone", "ipad", "android", "android_tablet", "web"] as const;
 export const EVENTS = ["open", "sign_in", "application_started", "application_submitted", "document_uploaded", "form_submitted"] as const;
@@ -88,7 +89,7 @@ export async function mobileAppsReport(days: number) {
     quickSignIn: { biometric: Number((quick.rows[0] as any)?.biometric ?? 0), passkey: Number((quick.rows[0] as any)?.passkey ?? 0) },
     stores: {
       apple: await appleStoreEntry(days),
-      google: { connected: false, note: "Waiting for Google's first monthly install report for Boreal Financial (early December)." },
+      google: await googleStoreEntry(days),
     },
   };
 }
