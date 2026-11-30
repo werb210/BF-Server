@@ -86,7 +86,7 @@ export async function mobileAppsReport(days: number) {
     notificationsOn: (push.rows as any[]).map((r) => ({ platform: r.platform, users: Number(r.users) })),
     quickSignIn: { biometric: Number((quick.rows[0] as any)?.biometric ?? 0), passkey: Number((quick.rows[0] as any)?.passkey ?? 0) },
     stores: {
-      apple: { connected: false, note: "Connects once Apple approves the company developer account (App Store Connect API key)." },
+      apple: { connected: false, note: "Needs an App Store Connect API key (App Store Connect > Users and Access > Integrations) added to the server." },
       google: { connected: false, note: "Connects once the app is live on Google Play (Play Console reports access)." },
     },
   };
