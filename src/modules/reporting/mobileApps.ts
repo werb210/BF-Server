@@ -3,6 +3,7 @@
 // plus notification and quick sign-in set-ups from their own tables. Store downloads (App Store Connect, Google Play)
 // are not connected yet: the report says so instead of showing zeros.
 import { pool } from "../../db.js";
+import { appleStoreEntry } from "./appStoreDownloads.js";
 
 export const DEVICES = ["iphone", "ipad", "android", "android_tablet", "web"] as const;
 export const EVENTS = ["open", "sign_in", "application_started", "application_submitted", "document_uploaded", "form_submitted"] as const;
@@ -86,8 +87,8 @@ export async function mobileAppsReport(days: number) {
     notificationsOn: (push.rows as any[]).map((r) => ({ platform: r.platform, users: Number(r.users) })),
     quickSignIn: { biometric: Number((quick.rows[0] as any)?.biometric ?? 0), passkey: Number((quick.rows[0] as any)?.passkey ?? 0) },
     stores: {
-      apple: { connected: false, note: "Needs an App Store Connect API key (App Store Connect > Users and Access > Integrations) added to the server." },
-      google: { connected: false, note: "Connects once the app is live on Google Play (Play Console reports access)." },
+      apple: await appleStoreEntry(days),
+      google: { connected: false, note: "Waiting for Google's first monthly install report for Boreal Financial (early December)." },
     },
   };
 }
