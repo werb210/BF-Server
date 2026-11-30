@@ -904,7 +904,9 @@ router.post(
     const country = biStr(req.body?.country);
     const amount = biNum(req.body?.amount);
     const audience = biStr(req.body?.audience);
-    const isStaff = !audience || audience === "staff";
+    // BF_SERVER_MAYA_GENERIC_PRODUCT_NAMES_v1 - lender names only when the caller says it is staff; a missing audience
+    // used to count as staff, which is how a website visitor was given a list of lenders.
+    const isStaff = audience === "staff";
     try {
       const r = await pool.query(
         `SELECT lp.id::text AS id, lp.name, lp.category, lp.country,

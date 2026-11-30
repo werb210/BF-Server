@@ -37,7 +37,7 @@ afterEach(() => { vi.unstubAllGlobals(); delete process.env.MAYA_URL; });
 
 describe("maya lender-products live-schema fix", () => {
   async function products() {
-    const r = await request(staffApp).post("/api/maya/staff/lender-products").set("Authorization", svc).send({ category: "LOC", amount: 100000 });
+    const r = await request(staffApp).post("/api/maya/staff/lender-products").set("Authorization", svc).send({ category: "LOC", amount: 100000, audience: "staff" });
     expect(r.status).toBe(200);
     return r;
   }
@@ -74,5 +74,12 @@ describe("maya lender-products live-schema fix", () => {
     expect(ids[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(ids[1]).toBe(ids[0]);
     expect(ids[0]).not.toBe("client-abc");
+  });
+
+  it("visitors get no lender names and lender-neutral product names", async () => {
+    const r = await request(staffApp).post("/api/maya/staff/lender-products").set("Authorization", svc).send({ category: "LOC" });
+    expect(r.status).toBe(200);
+    expect(r.body.products[0].lender).toBeUndefined();
+    expect(r.body.products[0].product).toMatch(/^Line of credit/);
   });
 });
