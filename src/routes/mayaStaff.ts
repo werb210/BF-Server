@@ -881,6 +881,20 @@ function biNum(v: unknown): number | null {
   return null;
 }
 
+const PRODUCT_TYPE: Record<string, string> = {
+  LOC: "Line of credit", LINE_OF_CREDIT: "Line of credit", TERM: "Term loan", TERM_LOAN: "Term loan", EQUIPMENT: "Equipment financing",
+  FACTORING: "Invoice factoring", AR: "Accounts receivable financing", ABL: "Asset-based lending", MCA: "Merchant cash advance",
+  SBA: "SBA loan", PO: "Purchase order financing", MEDIA: "Media financing", STARTUP: "Startup financing",
+};
+/** A lender-neutral product name for visitors and clients: its type and country, never the lender's brand. */
+export function genericProductName(category: unknown, country: unknown): string {
+  const c = String(category ?? "").trim().toUpperCase().replace(/[\s-]+/g, "_");
+  const type = PRODUCT_TYPE[c] ?? (c ? c.charAt(0) + c.slice(1).toLowerCase().replace(/_/g, " ") : "Financing");
+  const k = String(country ?? "").trim().toUpperCase();
+  const where = k === "CA" ? "Canada" : k === "US" ? "United States" : "";
+  return where ? `${type} (${where})` : type;
+}
+
 // 35. lender.products — search active lender products by category/country/amount.
 router.post(
   "/staff/lender-products",
@@ -953,7 +967,10 @@ router.post(
         // must never know which lender it is, their address, phone, or contracts
         // — Boreal presents these as "our lending partners".
         ...(isStaff ? { lender: p.lender_name } : {}),
-        product: p.name,
+        // BF_SERVER_MAYA_GENERIC_PRODUCT_NAMES_v1 (Todd 2026-11-30) - product names often carry the lender's brand
+        // ("AccordExpress Line of Credit"), and Maya read one out to a prospect. Outside staff, a product is named by its
+        // type and country only.
+        product: isStaff ? p.name : genericProductName(p.category, p.country),
         category: p.category ?? null,
         country: p.country ?? null,
         amountMin: p.amount_min ?? null,
