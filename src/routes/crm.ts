@@ -558,7 +558,7 @@ router.get("/contacts", safeHandler(async (req: any, res: any) => {
       -- BF_SERVER_CRM_MARKETING_REASON_v1 (Todd 2026-11-30) - why a contact cannot get campaign email: a bounce or spam
       -- report (from any business's mail), an unsubscribe from this business, a "stop all email" unsubscribe, or opted
       -- out by staff. Only an unsubscribe is shown as "Unsubscribed".
-      (CASE WHEN COALESCE(c.marketing_opt_out, false) THEN coalesce((
+      (CASE WHEN COALESCE(c.marketing_opt_out, false) OR EXISTS (SELECT 1 FROM email_suppressions x WHERE x.email = lower(btrim(coalesce(c.email, ''))) AND x.email <> '') THEN coalesce((
         SELECT CASE WHEN s.reason IN ('bounce', 'dropped', 'blocked', 'hard_bounce') THEN 'bounced'
                     WHEN s.reason IN ('spamreport', 'spam_report', 'complaint') THEN 'spam'
                     WHEN s.brands IS NULL THEN 'unsubscribed_all'
@@ -567,7 +567,7 @@ router.get("/contacts", safeHandler(async (req: any, res: any) => {
          WHERE s.email IN (lower(btrim(coalesce(c.email, ''))), lower(btrim(coalesce(c.secondary_email, '')))) AND s.email <> ''
            AND (s.brands IS NULL OR coalesce(c.silo, 'BF') = ANY (s.brands))
          ORDER BY (s.reason IN ('bounce', 'dropped', 'blocked', 'hard_bounce')) DESC, (s.brands IS NOT NULL) DESC
-         LIMIT 1), 'opted_out') END) AS marketing_block
+         LIMIT 1), CASE WHEN COALESCE(c.marketing_opt_out, false) THEN 'opted_out' END) END) AS marketing_block
     FROM contacts c
     LEFT JOIN companies co ON ${hasCompanyId ? "c.company_id = co.id" : "false"}
     LEFT JOIN users u ON ${hasOwnerId ? "c.owner_id = u.id" : "false"}
@@ -1057,7 +1057,7 @@ router.get("/contacts/marketing-summary", safeHandler(async (req: any, res: any)
     `SELECT count(*)::int AS total,
             count(*) FILTER (WHERE COALESCE(c.marketing_contact, true))::int AS marketing,
             count(*) FILTER (WHERE COALESCE(c.marketing_opt_out, false))::int AS unsubscribed,
-            count(*) FILTER (WHERE (CASE WHEN COALESCE(c.marketing_opt_out, false) THEN coalesce((
+            count(*) FILTER (WHERE (CASE WHEN COALESCE(c.marketing_opt_out, false) OR EXISTS (SELECT 1 FROM email_suppressions x WHERE x.email = lower(btrim(coalesce(c.email, ''))) AND x.email <> '') THEN coalesce((
           SELECT CASE WHEN s.reason IN ('bounce', 'dropped', 'blocked', 'hard_bounce') THEN 'bounced'
                       WHEN s.reason IN ('spamreport', 'spam_report', 'complaint') THEN 'spam'
                       WHEN s.brands IS NULL THEN 'unsubscribed_all'
@@ -1066,8 +1066,8 @@ router.get("/contacts/marketing-summary", safeHandler(async (req: any, res: any)
            WHERE s.email IN (lower(btrim(coalesce(c.email, ''))), lower(btrim(coalesce(c.secondary_email, '')))) AND s.email <> ''
              AND (s.brands IS NULL OR coalesce(c.silo, 'BF') = ANY (s.brands))
            ORDER BY (s.reason IN ('bounce', 'dropped', 'blocked', 'hard_bounce')) DESC, (s.brands IS NOT NULL) DESC
-           LIMIT 1), 'opted_out') END) = 'bounced')::int AS bounced,
-            count(*) FILTER (WHERE (CASE WHEN COALESCE(c.marketing_opt_out, false) THEN coalesce((
+           LIMIT 1), CASE WHEN COALESCE(c.marketing_opt_out, false) THEN 'opted_out' END) END) = 'bounced')::int AS bounced,
+            count(*) FILTER (WHERE (CASE WHEN COALESCE(c.marketing_opt_out, false) OR EXISTS (SELECT 1 FROM email_suppressions x WHERE x.email = lower(btrim(coalesce(c.email, ''))) AND x.email <> '') THEN coalesce((
           SELECT CASE WHEN s.reason IN ('bounce', 'dropped', 'blocked', 'hard_bounce') THEN 'bounced'
                       WHEN s.reason IN ('spamreport', 'spam_report', 'complaint') THEN 'spam'
                       WHEN s.brands IS NULL THEN 'unsubscribed_all'
@@ -1076,8 +1076,8 @@ router.get("/contacts/marketing-summary", safeHandler(async (req: any, res: any)
            WHERE s.email IN (lower(btrim(coalesce(c.email, ''))), lower(btrim(coalesce(c.secondary_email, '')))) AND s.email <> ''
              AND (s.brands IS NULL OR coalesce(c.silo, 'BF') = ANY (s.brands))
            ORDER BY (s.reason IN ('bounce', 'dropped', 'blocked', 'hard_bounce')) DESC, (s.brands IS NOT NULL) DESC
-           LIMIT 1), 'opted_out') END) = 'spam')::int AS spam,
-            count(*) FILTER (WHERE (CASE WHEN COALESCE(c.marketing_opt_out, false) THEN coalesce((
+           LIMIT 1), CASE WHEN COALESCE(c.marketing_opt_out, false) THEN 'opted_out' END) END) = 'spam')::int AS spam,
+            count(*) FILTER (WHERE (CASE WHEN COALESCE(c.marketing_opt_out, false) OR EXISTS (SELECT 1 FROM email_suppressions x WHERE x.email = lower(btrim(coalesce(c.email, ''))) AND x.email <> '') THEN coalesce((
           SELECT CASE WHEN s.reason IN ('bounce', 'dropped', 'blocked', 'hard_bounce') THEN 'bounced'
                       WHEN s.reason IN ('spamreport', 'spam_report', 'complaint') THEN 'spam'
                       WHEN s.brands IS NULL THEN 'unsubscribed_all'
@@ -1086,8 +1086,8 @@ router.get("/contacts/marketing-summary", safeHandler(async (req: any, res: any)
            WHERE s.email IN (lower(btrim(coalesce(c.email, ''))), lower(btrim(coalesce(c.secondary_email, '')))) AND s.email <> ''
              AND (s.brands IS NULL OR coalesce(c.silo, 'BF') = ANY (s.brands))
            ORDER BY (s.reason IN ('bounce', 'dropped', 'blocked', 'hard_bounce')) DESC, (s.brands IS NOT NULL) DESC
-           LIMIT 1), 'opted_out') END) IN ('unsubscribed', 'unsubscribed_all'))::int AS unsubscribed_only,
-            count(*) FILTER (WHERE (CASE WHEN COALESCE(c.marketing_opt_out, false) THEN coalesce((
+           LIMIT 1), CASE WHEN COALESCE(c.marketing_opt_out, false) THEN 'opted_out' END) END) IN ('unsubscribed', 'unsubscribed_all'))::int AS unsubscribed_only,
+            count(*) FILTER (WHERE (CASE WHEN COALESCE(c.marketing_opt_out, false) OR EXISTS (SELECT 1 FROM email_suppressions x WHERE x.email = lower(btrim(coalesce(c.email, ''))) AND x.email <> '') THEN coalesce((
           SELECT CASE WHEN s.reason IN ('bounce', 'dropped', 'blocked', 'hard_bounce') THEN 'bounced'
                       WHEN s.reason IN ('spamreport', 'spam_report', 'complaint') THEN 'spam'
                       WHEN s.brands IS NULL THEN 'unsubscribed_all'
@@ -1096,7 +1096,7 @@ router.get("/contacts/marketing-summary", safeHandler(async (req: any, res: any)
            WHERE s.email IN (lower(btrim(coalesce(c.email, ''))), lower(btrim(coalesce(c.secondary_email, '')))) AND s.email <> ''
              AND (s.brands IS NULL OR coalesce(c.silo, 'BF') = ANY (s.brands))
            ORDER BY (s.reason IN ('bounce', 'dropped', 'blocked', 'hard_bounce')) DESC, (s.brands IS NOT NULL) DESC
-           LIMIT 1), 'opted_out') END) = 'opted_out')::int AS opted_out,
+           LIMIT 1), CASE WHEN COALESCE(c.marketing_opt_out, false) THEN 'opted_out' END) END) = 'opted_out')::int AS opted_out,
             count(*) FILTER (WHERE ${EMAIL_BLAST_ELIGIBLE_SQL})::int AS emailable,
             count(*) FILTER (WHERE COALESCE(c.marketing_contact, true) AND (c.email IS NULL OR position('@' in c.email) < 2))::int AS no_email
        FROM contacts c WHERE c.silo = $1 AND coalesce(c.status, 'active') <> 'archived' AND c.merged_into_id IS NULL`,

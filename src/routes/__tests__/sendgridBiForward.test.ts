@@ -72,7 +72,8 @@ describe("BI email events are passed to BI-Server", () => {
   it("remembers a BI hard bounce on the shared do-not-email list", async () => {
     await post([{ email: "x@y.test", event: "bounce", type: "bounce", bi_mkt: "1" }]);
     expect(callsMatching(queryMock, /INSERT INTO email_suppressions/)[0]![1]).toEqual(["x@y.test", "bounce", "sendgrid_brm"]);
-    expect(callsMatching(queryMock, /marketing_opt_out = true/)).toHaveLength(1);
+    // BF_SERVER_MARKETING_ONLY_UNSUBSCRIBES_v1 - remembered so no send goes to it; nobody stops being a marketing contact.
+    expect(callsMatching(queryMock, /marketing_opt_out = true/)).toHaveLength(0);
     expect(callsMatching(queryMock, /SELECT id FROM contacts/)).toHaveLength(0);
   });
 

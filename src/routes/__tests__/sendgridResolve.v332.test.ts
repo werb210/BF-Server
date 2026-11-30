@@ -128,8 +128,11 @@ describe("an unsubscribe is remembered by address", () => {
     expect(log.mock.calls.at(-1)![1]).toMatchObject({ contactsUnresolved: 1, suppressed: 1 });
   });
 
-  it("opts out every contact with the address, in every business", async () => { // BF_SERVER_UNIVERSAL_SUPPRESSION_v1
+  it("a spam report is remembered but opts nobody out; an unsubscribe opts out every contact with the address in that business", async () => { // BF_SERVER_MARKETING_ONLY_UNSUBSCRIBES_v1
     await post([{ email: "ann@acme.test", event: "spamreport", sg_event_id: "s1" }]);
+    expect(callsMatching(queryMock, OPT_OUT_ALL)).toHaveLength(0);
+    queryMock.mockClear();
+    await post([{ email: "ann@acme.test", event: "unsubscribe", sg_event_id: "s2" }]);
     const sql = String(callsMatching(queryMock, OPT_OUT_ALL)[0]![0]);
     expect(sql).not.toMatch(/LIMIT 1/);
     expect(sql).not.toMatch(/<> 'KS'/);
