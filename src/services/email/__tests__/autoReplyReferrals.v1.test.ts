@@ -29,3 +29,19 @@ describe("people named in auto-replies", () => {
     expect(parseAutoReply("Automatic reply: x", "Contact bob@gmail.com", "a@bank.com").referrals).toEqual([]);
   });
 });
+
+// BF_SERVER_AUTO_REPLY_DETECTION_v2
+import { isAutoReply } from "../autoReplyReferrals";
+describe("auto-reply detection v2", () => {
+  it("catches help-desk acknowledgements, out-of-office openings and auto headers", () => {
+    expect(isAutoReply("RE: Personal guarantees", "Thank you for contacting Bangor Savings Bank Support. We have received your inquiry and we'll be in touch within 2 business days.")).toBe(true);
+    expect(isAutoReply("Re: quick question", "Hello, I am currently out of the office until December 2 with limited access to email.")).toBe(true);
+    expect(isAutoReply("Your request [Case #48213]", "Someone will follow up.")).toBe(true);
+    expect(isAutoReply("Re: hi", "ok", [{ name: "Auto-Submitted", value: "auto-replied" }])).toBe(true);
+  });
+  it("leaves real replies alone", () => {
+    expect(isAutoReply("Re: Personal guarantees", "Hi Andrew, I hope you had a wonderful Thanksgiving! We should catch up soon. I passed this to our SBA team.")).toBe(false);
+    expect(isAutoReply("Re: PGI", "Thanks, not interested at this time.")).toBe(false);
+    expect(isAutoReply("Re: hi", "ok", [{ name: "Auto-Submitted", value: "no" }])).toBe(false);
+  });
+});

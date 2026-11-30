@@ -6,6 +6,25 @@ export type Referral = { email: string; name: string | null; phone: string | nul
 export type AutoReplyInfo = { autoReply: boolean; left: boolean; referrals: Referral[] };
 
 const AUTO_SUBJECT = /^\s*(automatic reply|auto(matic)?[- ]?reply|out of (the )?office|ooo\b|autoreply|away from (the )?office|réponse automatique)/i;
+// BF_SERVER_AUTO_REPLY_DETECTION_v2 (Todd 2026-11-30) - out-of-office notes and help-desk acknowledgements ("Thank you for
+// contacting ... Support. We have received your inquiry") were counted as real replies and stopped the email flow. Look at
+// the mail headers, more subjects, and the opening lines of the message too.
+const AUTO_SUBJECT_MORE = /(thank you for (contacting|your (e-?mail|message|inquiry|enquiry|request))|we('ve| have) received your|\b(ticket|case|request|incident) (#|number|no\.?|id)\s*:?\s*[a-z0-9-]*\d|\[(ticket|case)\b|^\s*(on leave|on vacation|away until|currently away|out of office))/i;
+const AUTO_BODY = /(\b(i am|i'm|i will be|i'll be)\s+(currently\s+)?(out of (the )?office|away from (the |my )?(office|desk|e-?mail)|on (vacation|holiday|leave|parental leave|maternity leave|paternity leave|medical leave|pto)|travel(l)?ing (with|and)|out (until|through))|\bout of (the )?office (until|through|from|on|and)\b|\b(limited|no) access to (my )?e-?mail\b|\bthis is an? auto(mated|matic)(ally generated)? (reply|response|message|e-?mail)\b|\bwe('ve| have) received your (e-?mail|message|inquiry|enquiry|request)\b|\bthank you for (contacting|reaching out to|your (e-?mail|message|inquiry) to)\b.{0,60}\b(support|team|service|desk|department|customer care)\b|\bplease do not reply to this (e-?mail|message)\b)/i;
+export type MailHeader = { name?: string; value?: string };
+/** True when the message is an automatic one: by its headers, its subject, or its opening lines. */
+export function isAutoReply(subject: string, body: string, headers: MailHeader[] = []): boolean {
+  for (const h of headers) {
+    const n = String(h?.name ?? "").toLowerCase(), v = String(h?.value ?? "").toLowerCase().trim();
+    if (n === "auto-submitted" && v && v !== "no") return true;
+    if ((n === "x-autoreply" || n === "x-autorespond" || n === "x-auto-response-suppress" && v === "all") && v) return true;
+    if (n === "precedence" && /auto_reply|auto-reply/.test(v)) return true;
+  }
+  const subj = String(subject ?? "");
+  if (AUTO_SUBJECT.test(subj) || AUTO_SUBJECT_MORE.test(subj)) return true;
+  const opening = String(body ?? "").replace(/\r/g, "").replace(/\s+/g, " ").trim().slice(0, 600);
+  return AUTO_BODY.test(opening);
+}
 const LEFT = /\b(no longer (with|employed|at|working)|(have|has) (retired|left)|transitioned into retirement|last day (of employment )?(with|at|is|was)|is retired|left the (company|bank|firm))\b/i;
 const EMAIL = /[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const GENERIC = /^(no-?reply|do-?not-?reply|postmaster|mailer-daemon|unsubscribe|privacy|compliance|webmaster)@/i;
@@ -26,9 +45,9 @@ function nameBefore(text: string, at: number): string | null {
   return /^(Please|Contact|For|Thank|Email|Office|Mobile|Phone|New|Minnesota|North|South|Dakota)\b/.test(name) ? null : name;
 }
 
-export function parseAutoReply(subject: string, body: string, from: string): AutoReplyInfo {
+export function parseAutoReply(subject: string, body: string, from: string, headers: MailHeader[] = []): AutoReplyInfo {
   const text = String(body ?? "").replace(/\r/g, "");
-  const autoReply = AUTO_SUBJECT.test(String(subject ?? ""));
+  const autoReply = isAutoReply(subject, body, headers);
   if (!autoReply) return { autoReply: false, left: false, referrals: [] };
   // Stop before the sender's own signature block and legal footer where possible.
   const cut = text.search(/\n\s*(this (e-?mail|message) (and any|contains|is intended)|confidentiality notice|connect with us)/i);
