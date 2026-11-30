@@ -102,6 +102,21 @@ export async function accountSummary(cfg: StripeConfig, now = Date.now()): Promi
     acss_debit_enabled: caps.acss_debit_payments ? caps.acss_debit_payments === "active" : null,
     livemode: cfg.livemode,
   };
+  // BF_SERVER_STRIPE_ACSS_STATUS_v1 (Todd 2026-11-30) - Stripe leaves `capabilities` off a business's own account, so
+  // the bank-debit line always said "Could not check". Its payment-method settings say whether PAD is available.
+  if (value.acss_debit_enabled === null) {
+    try {
+      const pmc = await stripeRequest<any>(cfg, "GET", "/payment_method_configurations?limit=20");
+      const list: any[] = Array.isArray(pmc?.data) ? pmc.data : [];
+      const conf = list.find((c) => c?.is_default) ?? list.find((c) => c?.active) ?? list[0];
+      const acss = conf?.acss_debit;
+      if (acss && typeof acss.available === "boolean") {
+        value.acss_debit_enabled = acss.available && acss?.display_preference?.value !== "off";
+      }
+    } catch (err) {
+      console.warn("stripe_acss_status_failed", { message: (err as Error)?.message });
+    }
+  }
   accountCache = { at: now, key: cfg.secretKey, value };
   return value;
 }
