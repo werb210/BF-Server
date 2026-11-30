@@ -71,9 +71,13 @@ export async function loadCrmTimeline(isContact: boolean, id: string, silo: stri
         -- BF_SERVER_MEETING_TS_STARTAT_v1 - order by the meeting's actual time (start_at),
         -- not when the booking row was created, so a meeting booked yesterday for today
         -- shows at today's meeting time instead of yesterday's booking time.
-        SELECT 'meeting' AS kind, id::text, start_at AS ts,
-               title, attendee_description AS body, location AS extra
-          FROM crm_meetings WHERE ${col} = $1 AND silo = $2
+        SELECT 'meeting' AS kind, m.id::text, m.start_at AS ts,
+               m.title, m.attendee_description AS body, m.location AS extra
+          FROM crm_meetings m WHERE m.${col} = $1 AND m.silo = $2
+           -- BF_SERVER_TIMELINE_ONE_MEETING_CARD_v1 (Todd 2026-11-30) - one card per meeting: once the Teams copy has a
+           -- summary, transcript or recording it replaces the booking.
+           AND NOT EXISTS (SELECT 1 FROM teams_meetings t WHERE (t.crm_meeting_id = m.id OR (t.join_url IS NOT NULL AND t.join_url = m.location))
+                            AND (t.maya_summary IS NOT NULL OR t.transcript_text IS NOT NULL OR t.recording_url IS NOT NULL))
         UNION ALL
         -- BF_SERVER_BLOCK_v733 — dialer calls live in call_events (contact
         -- resolved by phone at call time). Surface them as 'call' so calls
@@ -226,6 +230,8 @@ export async function loadCrmTimeline(isContact: boolean, id: string, silo: stri
                COALESCE(tm.recording_url, tm.join_url) AS extra
           FROM teams_meetings tm
          WHERE tm.contact_id = $1 AND tm.silo = $2
+           AND (tm.maya_summary IS NOT NULL OR tm.transcript_text IS NOT NULL OR tm.recording_url IS NOT NULL -- BF_SERVER_TIMELINE_ONE_MEETING_CARD_v1
+                OR NOT EXISTS (SELECT 1 FROM crm_meetings m WHERE m.id = tm.crm_meeting_id OR (tm.join_url IS NOT NULL AND m.location = tm.join_url)))
         ORDER BY ts DESC LIMIT 500`
     : `
         SELECT 'note' AS kind, id::text, created_at AS ts,
@@ -278,9 +284,13 @@ export async function loadCrmTimeline(isContact: boolean, id: string, silo: stri
         -- BF_SERVER_MEETING_TS_STARTAT_v1 - order by the meeting's actual time (start_at),
         -- not when the booking row was created, so a meeting booked yesterday for today
         -- shows at today's meeting time instead of yesterday's booking time.
-        SELECT 'meeting' AS kind, id::text, start_at AS ts,
-               title, attendee_description AS body, location AS extra
-          FROM crm_meetings WHERE ${col} = $1 AND silo = $2
+        SELECT 'meeting' AS kind, m.id::text, m.start_at AS ts,
+               m.title, m.attendee_description AS body, m.location AS extra
+          FROM crm_meetings m WHERE m.${col} = $1 AND m.silo = $2
+           -- BF_SERVER_TIMELINE_ONE_MEETING_CARD_v1 (Todd 2026-11-30) - one card per meeting: once the Teams copy has a
+           -- summary, transcript or recording it replaces the booking.
+           AND NOT EXISTS (SELECT 1 FROM teams_meetings t WHERE (t.crm_meeting_id = m.id OR (t.join_url IS NOT NULL AND t.join_url = m.location))
+                            AND (t.maya_summary IS NOT NULL OR t.transcript_text IS NOT NULL OR t.recording_url IS NOT NULL))
         UNION ALL
         -- BF_SERVER_TEAMS_TRANSCRIPT_POLLER_v1 - Teams meetings with their
         -- recording link + transcript. Reuses kind 'recording', which the portal
@@ -295,6 +305,8 @@ export async function loadCrmTimeline(isContact: boolean, id: string, silo: stri
                COALESCE(tm.recording_url, tm.join_url) AS extra
           FROM teams_meetings tm
          WHERE tm.company_id = $1 AND tm.silo = $2
+           AND (tm.maya_summary IS NOT NULL OR tm.transcript_text IS NOT NULL OR tm.recording_url IS NOT NULL -- BF_SERVER_TIMELINE_ONE_MEETING_CARD_v1
+                OR NOT EXISTS (SELECT 1 FROM crm_meetings m WHERE m.id = tm.crm_meeting_id OR (tm.join_url IS NOT NULL AND m.location = tm.join_url)))
         ORDER BY ts DESC LIMIT 500`;
 
   const { rows } = await pool.query(sql, [id, silo]);
