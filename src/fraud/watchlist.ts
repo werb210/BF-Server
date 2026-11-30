@@ -76,7 +76,7 @@ export async function checkWatchlist(entries: WatchEntry[], opts: { env?: NodeJS
 
 export function evaluateWatchlist(i: { optIn: boolean; ready: WatchlistReady; check: { ok: true; matches: WatchMatch[] } | { ok: false; error: string } | null; entries: number }): CheckResult {
   if (!i.optIn) return notApplicable("Watchlist sharing is off. An Admin can turn it on in Settings -> Fraud protection.");
-  if (!i.ready.ok) return notConfigured(i.ready.why === "pepper" ? "The shared watchlist key (KS_WATCHLIST_PEPPER) is not set on this server." : "The link to the Keystone watchlist (KS_OPS_URL, KS_LICENSEE_ID, KS_OPS_KEY) is not set up.", "ks_ops");
+  if (!i.ready.ok) return notConfigured(i.ready.why === "pepper" ? "Getting the shared watchlist key from Keystone; check again in a minute." : "The link to the Keystone watchlist is not set up (KS_OPS_CRM_KEY, or KS_LICENSEE_ID and KS_OPS_KEY).", "ks_ops");
   if (!i.entries) return notApplicable("The application has no phone, email, business number, address or bank details to check yet.");
   if (!i.check || !i.check.ok) return { status: "error", reasons: [{ code: "watchlist_error", severity: "info", text: "The shared watchlist could not be reached; the worker will try again." }], provider: "ks_ops" };
   if (!i.check.matches.length) return result([{ code: "watchlist_clear", severity: "info", text: `None of the ${i.entries} identifiers match confirmed fraud reported by other brokerages.` }], { checked: i.entries }, "ks_ops");
