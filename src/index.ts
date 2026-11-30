@@ -404,6 +404,7 @@ export async function start(): Promise<void> {
     // BF_SERVER_UNIVERSAL_SUPPRESSION_v1 - SendGrid's unsubscribe/bounce lists copied into email_suppressions hourly.
     try { const { startSendgridSuppressionSync } = await import("./workers/sendgridSuppressionSync.js"); const w = startSendgridSuppressionSync(); workerStops.push(w.stop); console.log("[startup] sendgrid suppression sync started"); }
     catch (err) { console.error("[startup] sendgrid suppression sync failed to start:", err); }
+    try { const { startMoveGlobalUnsubscribes } = await import("./workers/moveGlobalUnsubscribesToBrm.js"); const { pool } = await import("./db.js"); const w = startMoveGlobalUnsubscribes(pool); workerStops.push(w.stop); } catch (err) { console.warn("[startup] move global unsubscribes not started", (err as Error)?.message); } // BF_SERVER_MOVE_GLOBAL_UNSUBS_TO_BRM_v1
 
     // BF_SERVER_TEAM_PHASE_C_v671 - Team "Remind me" reminders.
     const { startTeamReminderWorker } = await import("./workers/teamReminderWorker.js");
