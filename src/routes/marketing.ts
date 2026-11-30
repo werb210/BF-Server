@@ -909,11 +909,27 @@ router.get("/send-jobs", safeHandler(async (req: any, res: any) => {
   // a whole-silo blast) and rendered "(untitled)". The subject lives in payload.
   const r = await pool.query(
     `SELECT id, channel, tag, status, total, sent, failed, error, created_at, started_at, finished_at, not_before,
-            cancel_requested, payload->>'subject' AS subject, payload->>'templateId' AS template_id
+            cancel_requested, payload->>'subject' AS subject, payload->>'templateId' AS template_id,
+            payload->'tags' AS p_tags, payload->'excludeTags' AS p_exclude, payload->'skipTextedDays' AS p_skip
        FROM marketing_send_jobs WHERE silo = $1 ORDER BY created_at DESC LIMIT 50`,
     [silo],
   );
-  respondOk(res, { jobs: r.rows });
+  // BF_SERVER_SEND_JOBS_LIVE_COUNT_v1 (Todd 2026-11-30) - a queued email reads its recipients when it sends, so a count
+  // taken when it was booked (2,014 on Nov 11) goes stale as contacts are added. Show the count as it stands now.
+  const arr = (v: unknown): string[] | null => (Array.isArray(v) ? v.map(String) : null);
+  const jobs = [];
+  for (const { p_tags, p_exclude, p_skip, ...row } of r.rows as any[]) {
+    if (row.channel === "email" && row.status === "queued" && !row.started_at) {
+      try {
+        const skip = Number.isInteger(Number(p_skip)) && p_skip !== null ? Number(p_skip) : null;
+        row.total = await countEmailRecipients(pool, silo, row.tag ?? null, arr(p_tags), arr(p_exclude), skip);
+      } catch (err) {
+        console.warn("send_jobs_live_count_failed", { id: row.id, message: (err as Error)?.message });
+      }
+    }
+    jobs.push(row);
+  }
+  respondOk(res, { jobs });
 }));
 router.get("/send-jobs/:id", safeHandler(async (req: any, res: any) => {
   const silo = resolveSiloFromRequest(req);
