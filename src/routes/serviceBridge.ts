@@ -307,7 +307,7 @@ router.get("/mail/replies", safeHandler(async (req: any, res: any) => {
   const graph = await getGraphForUser(pool as any, reader.id);
   if (!graph) return res.json({ ok: true, connected: false, replies: [] });
   const base = u.rows[0] ? "/me" : `/users/${encodeURIComponent(mailbox)}`;
-  const select = encodeURIComponent("from,receivedDateTime,subject,body");
+  const select = encodeURIComponent("from,receivedDateTime,subject,body,internetMessageHeaders"); // BF_SERVER_AUTO_REPLY_DETECTION_v2
   const filter = encodeURIComponent(`receivedDateTime gt ${since.toISOString()}`);
   const orderby = encodeURIComponent("receivedDateTime asc");
   // BF_SERVER_REPLIES_ALL_FOLDERS_v1 - every folder, so a reply someone already filed or deleted still counts (sent mail is
@@ -315,7 +315,7 @@ router.get("/mail/replies", safeHandler(async (req: any, res: any) => {
   const resp = await graph.fetch(`${base}/messages?$select=${select}&$filter=${filter}&$orderby=${orderby}&$top=500`,
     { headers: { Prefer: 'outlook.body-content-type="text"' } });
   if (!resp.ok) return res.status(502).json({ ok: false, error: `graph_${resp.status}` });
-  const data = (await resp.json()) as { value?: Array<{ from?: { emailAddress?: { address?: string } }; receivedDateTime?: string; subject?: string; body?: { content?: string } }> };
+  const data = (await resp.json()) as { value?: Array<{ from?: { emailAddress?: { address?: string } }; receivedDateTime?: string; subject?: string; body?: { content?: string }; internetMessageHeaders?: Array<{ name?: string; value?: string }> }> };
   const { parseAutoReply } = await import("../services/email/autoReplyReferrals.js");
   const { replyBody } = await import("../engagement/classifyReply.js");
   // The sender, the time, the subject and the reply's own first lines (BF_SERVER_ENGAGEMENT_v1); for an auto-reply also
@@ -323,7 +323,7 @@ router.get("/mail/replies", safeHandler(async (req: any, res: any) => {
   const replies = (data.value ?? [])
     .map((m) => {
       const from = String(m.from?.emailAddress?.address ?? "").trim().toLowerCase();
-      const info = parseAutoReply(String(m.subject ?? ""), String(m.body?.content ?? ""), from);
+      const info = parseAutoReply(String(m.subject ?? ""), String(m.body?.content ?? ""), from, m.internetMessageHeaders ?? []);
       // BF_SERVER_ENGAGEMENT_v1 - plus the subject and the reply's own opening lines, so BI can label the reply and show it
       // on the follow-up queue (quoted history and signatures are cut off).
       return { from, at: m.receivedDateTime ?? null, subject: String(m.subject ?? "").slice(0, 300), snippet: replyBody(m.body?.content, 600),
