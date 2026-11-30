@@ -11,6 +11,7 @@
 // (rendered once, cached, warmed at boot). If OpenAI is unreachable the flag
 // can simply be turned off to revert to Polly with no redeploy.
 import express, { Router, type Request, type Response } from "express";
+import { lineForCall } from "../voice/directLines.js"; // BF_SERVER_LINE_LABELS_v1
 import { twilioWebhookValidation } from "../middleware/twilioWebhookValidation.js";
 import { pool } from "../db.js";
 import { ringableStaffSql } from "../modules/presence/presenceService.js"; // BF_SERVER_v817_DIALER_MESSAGING
@@ -311,7 +312,9 @@ function callerIdFor(req: Request): string | undefined {
 // BF_SERVER_v820_WATCH_CALLS - a caller that ends at voicemail without anyone answering is a missed call: alert the
 // person it was for (everyone for a group). Never delays the TwiML.
 function missedCall(req: Request, staffUserId: string | null): void {
-  void alertMissedCall({ from: callerFrom(req) || null, staffUserId, silo: "BF", callSid: String(req.body?.CallSid ?? "") || null });
+  // BF_SERVER_LINE_LABELS_v1 - filed under the business whose line was called (the Insurance line -> BI), not always BF.
+  void lineForCall(pool as any, req.body?.To).then((line) =>
+    alertMissedCall({ from: callerFrom(req) || null, staffUserId, silo: line.silo, callSid: String(req.body?.CallSid ?? "") || null }));
   closeRecord(req); // BF_SERVER_v821_DIALER
 }
 
@@ -322,10 +325,14 @@ function closeRecord(req: Request): void {
 }
 
 // BF_SERVER_v821_DIALER - caller card + call record for a call about to ring staff.
-async function cardAndRecord(req: Request): Promise<{ card: CallerCard | null; rec: string | null }> {
-  const card = await callerCardForCall(pool, callerFrom(req));
-  const rec = await openInboundRecord(pool, { callSid: String(req.body?.CallSid ?? ""), from: callerFrom(req), card });
-  return { card, rec };
+async function cardAndRecord(req: Request): Promise<{ card: CallerCard | null; rec: string | null; line: Array<{ name: string; value: string }> }> {
+  // BF_SERVER_LINE_LABELS_v1 - the line the caller dialled decides the business: the caller is matched in that
+  // business's contacts, the call record is filed there, and the ringing screen says which line it is.
+  const ln = await lineForCall(pool as any, req.body?.To);
+  const card = await callerCardForCall(pool, callerFrom(req), ln.silo === "BF" ? null : ln.silo);
+  const rec = await openInboundRecord(pool, { callSid: String(req.body?.CallSid ?? ""), from: callerFrom(req), card, silo: ln.silo });
+  // The main line sends nothing extra (the ringing screen shows Boreal Financial when no line is given).
+  return { card, rec, line: ln.silo === "BF" ? [] : [{ name: "line", value: ln.label }, { name: "lineSilo", value: ln.silo }] };
 }
 
 router.get("/voice", safeHandler(async (req: Request, res: Response) => {
@@ -461,11 +468,11 @@ async function routeTarget(v: any, req: Request, menu: PhoneMenu, target: MenuTa
     const ready = await readyInOrder(target.userIds);
     const first = ready[0];
     if (!first) { await noAnswer(v, req, menu, ctx, groupSorry("unavail"), null); return; }
-    const { card, rec } = await cardAndRecord(req);
+    const { card, rec, line } = await cardAndRecord(req);
     emitText(v, connect);
     const action = `${BASE}/group-next?target=${encodeURIComponent(ctx.ref)}&after=${encodeURIComponent(first.ref)}${ctxQuery(ctx)}`;
     const dial = v.dial({ answerOnBridge: true, timeout: ringSeconds, action, method: "POST", callerId, ...recordingDialAttrs(rec) });
-    dialClient(dial, first.identity, card, legStatusAttrs(rec ?? legRecordName(req), first.identity));
+    dialClient(dial, first.identity, card, legStatusAttrs(rec ?? legRecordName(req), first.identity), line);
     return;
   }
   const exceptRefs = target.exceptUserIds;
@@ -484,11 +491,11 @@ async function routeTarget(v: any, req: Request, menu: PhoneMenu, target: MenuTa
   // cell (screened).
   const leadCell = !leadAway && lead.standaloneWatch && lead.cell ? lead.cell : null;
   if (identities.length > 0) {
-    const { card, rec } = await cardAndRecord(req); // BF_SERVER_v821_DIALER
+    const { card, rec, line } = await cardAndRecord(req); // BF_SERVER_v821_DIALER
     emitText(v, connect);
     const action = `${BASE}/unavailable?target=${encodeURIComponent(ctx.ref)}${leadCell ? "&cell=1" : ""}${ctxQuery(ctx)}`;
     const dial = v.dial({ answerOnBridge: true, timeout: leadCell ? CLIENT_FIRST_TIMEOUT_SECONDS : ringSeconds, action, method: "POST", callerId, ...recordingDialAttrs(rec) });
-    for (const identity of identities) dialClient(dial, identity, card, legStatusAttrs(rec ?? legRecordName(req), identity)); // BF_SERVER_v829_DIALER_RELIABILITY
+    for (const identity of identities) dialClient(dial, identity, card, legStatusAttrs(rec ?? legRecordName(req), identity), line); // BF_SERVER_v829_DIALER_RELIABILITY
     return;
   }
   if (leadCell) {
@@ -519,11 +526,11 @@ async function ringNamedTarget(v: any, req: Request, menu: PhoneMenu, target: { 
   // opted-in Watch) is SEQUENTIAL: the app rings for 15 s, then /unavailable?cell=1 rings the cell, screened.
   const watchCell = t.standaloneWatch && t.cell ? t.cell : null;
   if (t.clientReady && t.identity) {
-    const { card, rec } = await cardAndRecord(req); // BF_SERVER_v821_DIALER
+    const { card, rec, line } = await cardAndRecord(req); // BF_SERVER_v821_DIALER
     emitText(v, connecting);
     const action = `${BASE}/unavailable?target=${encodeURIComponent(ctx.ref)}${watchCell ? "&cell=1" : ""}${ctxQuery(ctx)}`;
     const dial = v.dial({ answerOnBridge: true, timeout: watchCell ? CLIENT_FIRST_TIMEOUT_SECONDS : (menu.noAnswer?.ringSeconds ?? DEFAULT_RING_SECONDS), action, method: "POST", callerId, ...recordingDialAttrs(rec) });
-    dialClient(dial, t.identity, card, legStatusAttrs(rec ?? legRecordName(req), t.identity)); // BF_SERVER_v829_DIALER_RELIABILITY
+    dialClient(dial, t.identity, card, legStatusAttrs(rec ?? legRecordName(req), t.identity), line); // BF_SERVER_v829_DIALER_RELIABILITY
     return;
   }
   // No reachable app: the opted-in cell (screened) is the only leg.
@@ -762,10 +769,10 @@ router.post("/group-next", twilioWebhookValidation, safeHandler(async (req: Requ
   const idx = found.target.userIds.indexOf(after);
   const next = idx < 0 ? undefined : (await readyInOrder(found.target.userIds.slice(idx + 1)))[0];
   if (!next) { await noAnswer(v, req, menu, ctx, groupSorry("noanswer"), null); return send(res, v); }
-  const { card, rec } = await cardAndRecord(req);
+  const { card, rec, line } = await cardAndRecord(req);
   const action = `${BASE}/group-next?target=${encodeURIComponent(ref)}&after=${encodeURIComponent(next.ref)}${ctxQuery(ctx)}`;
   const dial = v.dial({ answerOnBridge: true, timeout: menu.noAnswer?.ringSeconds ?? DEFAULT_RING_SECONDS, action, method: "POST", callerId: callerIdFor(req), ...recordingDialAttrs(rec) });
-  dialClient(dial, next.identity, card, legStatusAttrs(rec ?? legRecordName(req), next.identity));
+  dialClient(dial, next.identity, card, legStatusAttrs(rec ?? legRecordName(req), next.identity), line);
   return send(res, v);
 }));
 
