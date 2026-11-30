@@ -63,6 +63,7 @@ export async function syncSendgridSuppressions(fetchImpl: typeof fetch = fetch):
         WHERE c.marketing_opt_out = false AND EXISTS (
           SELECT 1 FROM email_suppressions s
            WHERE s.email IN (lower(trim(coalesce(c.email, ''))), lower(trim(coalesce(c.secondary_email, '')))) AND s.email <> ''
+             AND s.reason IN ('unsubscribe', 'group_unsubscribe', 'sendgrid_unsubscribe') -- BF_SERVER_MARKETING_ONLY_UNSUBSCRIBES_v1
              AND (s.brands IS NULL OR coalesce(c.silo, 'BF') = ANY (s.brands)))`,
     );
   }

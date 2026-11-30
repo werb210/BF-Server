@@ -151,11 +151,7 @@ router.post("/", safeHandler(async (req: any, res: any) => {
              ON CONFLICT (email) DO UPDATE SET last_seen_at = now(), events = email_suppressions.events + 1`,
             [otherEmail, String(ev?.event || ""), isBiEvent(ev) ? "sendgrid_brm" : "sendgrid_ks"],
           );
-          await pool.query(
-            `UPDATE contacts SET marketing_opt_out = true, updated_at = now()
-              WHERE marketing_opt_out = false AND (lower(trim(coalesce(email, ''))) = $1 OR lower(trim(coalesce(secondary_email, ''))) = $1)`,
-            [otherEmail],
-          );
+          // BF_SERVER_MARKETING_ONLY_UNSUBSCRIBES_v1 - remembered so nobody sends to it; contacts stay marketing contacts.
           suppressed += 1;
         }
         continue;
@@ -190,7 +186,9 @@ router.post("/", safeHandler(async (req: any, res: any) => {
                            ELSE ARRAY(SELECT DISTINCT unnest(email_suppressions.brands || EXCLUDED.brands)) END`,
           [email, event, brand ? [brand] : null],
         );
-        await pool.query(
+        // BF_SERVER_MARKETING_ONLY_UNSUBSCRIBES_v1 - only an unsubscribe opts contacts out (of that business); a bounce or
+        // spam report is kept on email_suppressions, which every send checks.
+        if (brand) await pool.query(
           `UPDATE contacts SET marketing_opt_out = true, updated_at = now()
             WHERE marketing_opt_out = false
               AND ($2::text IS NULL OR coalesce(silo, 'BF') = $2)
@@ -215,7 +213,7 @@ router.post("/", safeHandler(async (req: any, res: any) => {
           url: clickedUrl, url_offset: ev?.url_offset ?? null,
         })],
       );
-      if (isSuppressEvent(event, ev)) {
+      if (isSuppressEvent(event, ev) && (event === "unsubscribe" || event === "group_unsubscribe")) { // BF_SERVER_MARKETING_ONLY_UNSUBSCRIBES_v1
         await pool.query(`UPDATE contacts SET marketing_opt_out = true, updated_at = now() WHERE id = $1`, [cid]);
       }
       // BF_SERVER_v786_WORKFLOW_GRAPH - email.opened / clicked / bounced / unsubscribed automation triggers.

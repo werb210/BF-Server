@@ -95,7 +95,9 @@ describe("email hardening v1", () => {
     const r = await postHook(JSON.stringify(events));
     expect(r.status).toBe(200);
     const suppressed = callsMatching(h.query, /UPDATE contacts SET marketing_opt_out = true/).map((c) => (c[1] as unknown[])[0]);
-    expect(suppressed.sort()).toEqual(["c-group", "c-hard", "c-spam", "c-unsub", "c-untyped"]);
+    // BF_SERVER_MARKETING_ONLY_UNSUBSCRIBES_v1 - only unsubscribes opt a contact out; hard bounces and spam reports are
+    // remembered on email_suppressions (which every send checks) and the contact stays a marketing contact.
+    expect(suppressed.sort()).toEqual(["c-group", "c-unsub"]);
     // Every event still lands on the timeline.
     expect(callsMatching(h.query, "INSERT INTO crm_timeline_events")).toHaveLength(events.length);
   });
