@@ -559,7 +559,7 @@ router.get("/contacts", safeHandler(async (req: any, res: any) => {
     LEFT JOIN companies co ON ${hasCompanyId ? "c.company_id = co.id" : "false"}
     LEFT JOIN users u ON ${hasOwnerId ? "c.owner_id = u.id" : "false"}
     WHERE ${where.join(" AND ")}
-    ORDER BY ${orderColExpr} ${orderDir} NULLS LAST, c.created_at DESC
+    ORDER BY ${orderColExpr} ${orderDir} NULLS LAST, c.created_at DESC, c.id DESC -- BF_SERVER_CRM_STABLE_PAGING_v1: a tie (a whole import shares one created_at) gave pages that repeated and skipped contacts
     LIMIT $${values.length - 1} OFFSET $${values.length}`;
 
   const { rows } = await pool.query(sql, values);
@@ -1398,7 +1398,7 @@ router.get("/companies", safeHandler(async (req: any, res: any) => {
      FROM companies co
      LEFT JOIN users u ON u.id = co.owner_id
      WHERE ${where}
-     ORDER BY ${cfSort ? `${cfSort} ${sortDir} NULLS LAST` : sortCol === "owner_name" ? `owner_name ${sortDir}` : `co.${sortCol} ${sortDir}`}
+     ORDER BY ${cfSort ? `${cfSort} ${sortDir} NULLS LAST` : sortCol === "owner_name" ? `owner_name ${sortDir}` : `co.${sortCol} ${sortDir}`}, co.id DESC
      LIMIT $${pagedParams.length - 1} OFFSET $${pagedParams.length}`,
     pagedParams,
   );
