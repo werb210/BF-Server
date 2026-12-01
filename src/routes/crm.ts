@@ -19,6 +19,7 @@ import { getStorage } from "../lib/storage/index.js"; // BF_SERVER_CONTACT_DOCUM
 import notesRoutes from "./crm/notes.js";
 import contactMergeRoutes from "./crm/contactMerge.js"; // BF_SERVER_CONTACT_MERGE_v1
 import historyRecycleRoutes from "./crm/historyRecycle.js"; // BF_SERVER_CRM_HISTORY_RECYCLE_v1
+import emailContactSettingsRoutes from "./crm/emailContactSettings.js"; // BF_SERVER_EMAIL_CONTACTS_v1
 import emailsRoutes from "./crm/emails.js";
 import meetingsRoutes from "./crm/meetings.js";
 import callsActivityRoutes from "./crm/calls.js";
@@ -91,6 +92,7 @@ router.post("/unified/tags/apply", async (req: any, res: any, next: any) => {
 // BF_SERVER_v856_CRM_UNIFY - tags, company people/details, duplicates + merge, clean-up, AI summary sources (every silo).
 router.use("/unified", crmUnifyRoutes);
 router.use(historyRecycleRoutes); // BF_SERVER_CRM_HISTORY_RECYCLE_v1 - field history and the recycle bin
+router.use(emailContactSettingsRoutes); // BF_SERVER_EMAIL_CONTACTS_v1
 
 // BF_SERVER_BLOCK_BI_ROUND7_OPS_DASHBOARD_v1
 router.get("/leads", safeHandler(async (req: any, res: any) => {
