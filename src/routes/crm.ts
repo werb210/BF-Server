@@ -1,5 +1,6 @@
 // BF_SERVER_BLOCK_v122a_SILO_SOURCE_FIXES_v1 — silo from getSilo(res) at every read site
 import { reachFilterSql } from "../services/crm/reachFilter.js"; // BF_SERVER_CRM_REACH_FILTER_v1
+import { linksFilterSql } from "../services/crm/linksFilter.js"; // BF_SERVER_LINKS_FILTER_v1
 import { Router } from "express";
 import { pushContactToOutlook } from "../modules/o365/contactSync.js"; // BF_SERVER_BLOCK_v_CONTACTS_OUTLOOK_SYNC_v1
 import { requireAuth, requireCapability } from "../middleware/auth.js";
@@ -20,6 +21,7 @@ import notesRoutes from "./crm/notes.js";
 import contactMergeRoutes from "./crm/contactMerge.js"; // BF_SERVER_CONTACT_MERGE_v1
 import historyRecycleRoutes from "./crm/historyRecycle.js"; // BF_SERVER_CRM_HISTORY_RECYCLE_v1
 import emailContactSettingsRoutes from "./crm/emailContactSettings.js"; // BF_SERVER_EMAIL_CONTACTS_v1
+import activityPreviewRoutes from "./crm/activityPreviews.js"; // BF_SERVER_ACTIVITY_PREVIEWS_v1
 import emailsRoutes from "./crm/emails.js";
 import meetingsRoutes from "./crm/meetings.js";
 import callsActivityRoutes from "./crm/calls.js";
@@ -93,6 +95,7 @@ router.post("/unified/tags/apply", async (req: any, res: any, next: any) => {
 router.use("/unified", crmUnifyRoutes);
 router.use(historyRecycleRoutes); // BF_SERVER_CRM_HISTORY_RECYCLE_v1 - field history and the recycle bin
 router.use(emailContactSettingsRoutes); // BF_SERVER_EMAIL_CONTACTS_v1
+router.use(activityPreviewRoutes); // BF_SERVER_ACTIVITY_PREVIEWS_v1
 
 // BF_SERVER_BLOCK_BI_ROUND7_OPS_DASHBOARD_v1
 router.get("/leads", safeHandler(async (req: any, res: any) => {
@@ -436,6 +439,8 @@ router.get("/contacts", safeHandler(async (req: any, res: any) => {
   // BF_SERVER_CRM_REACH_FILTER_v1 (Todd 2026-11-29: "filter the CRM so I can see all without an email and or a phone").
   const reachSql = reachFilterSql(String(req.query.reach ?? ""), "c.email", "c.phone");
   if (reachSql) where.push(reachSql);
+  const linksSql = linksFilterSql("contact", req.query.links, "c"); // BF_SERVER_LINKS_FILTER_v1
+  if (linksSql) where.push(`(${linksSql})`);
 
   // BF_SERVER_CONTACTS_COMPANY_FILTER_v1 — the portal company page requests a single company's
   // people via ?companyId=<uuid>. Without this filter the endpoint ignored companyId and returned
@@ -1456,6 +1461,8 @@ router.get("/companies", safeHandler(async (req: any, res: any) => {
       // owner's name in free-text search; that is what the owner_id filter is for.
       ` OR coalesce(co.region, '') ILIKE $${params.length})`;
   }
+  const coLinksSql = linksFilterSql("company", req.query.links, "co"); // BF_SERVER_LINKS_FILTER_v1
+  if (coLinksSql) where += ` AND (${coLinksSql})`;
   // BF_SERVER_CRM_COMPANY_OWNER_FILTER — owner dropdown parity with contacts.
   const ownerId = String(req.query.owner_id ?? "").trim();
   if (ownerId) {
