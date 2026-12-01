@@ -35,8 +35,9 @@ beforeEach(() => {
   h.q.mockImplementation(answerBySql([
     [/FROM information_schema\.columns[\s\S]*'contacts'/, { rows: CONTACT_COLS.map((column_name) => ({ column_name })) }],
     [/FROM information_schema\.columns[\s\S]*'companies'/, { rows: COMPANY_COLS.map((column_name) => ({ column_name })) }],
-    [/SELECT id FROM companies WHERE silo = \$1 AND lower\(name\)/, (_s: string, p?: unknown[]) => (String(p?.[1]) === "Sample Capital" ? { rows: [{ id: "co-1" }] } : { rows: [] })],
-    [/FROM contacts WHERE silo = \$1 AND COALESCE\(email, ''\) = ''/, (_s: string, p?: unknown[]) => (String(p?.[1]) === "Pat Known" ? { rows: [{ id: "ct-pat", name: "Pat Known" }] } : { rows: [] })],
+    [/SELECT id FROM companies WHERE silo = \$1 AND \(lower\(name\)/, (_s: string, p?: unknown[]) => (String(p?.[1]) === "Sample Capital" ? { rows: [{ id: "co-1" }] } : { rows: [] })],
+    // BF_SERVER_CRM_HISTORY_RECYCLE_v1 - the same person at the same company, by normalised name.
+    [/bf_norm_person\(c\.name\) = bf_norm_person\(\$2\)/, (_s: string, p?: unknown[]) => (String(p?.[1]) === "Pat Known" ? { rows: [{ id: "ct-pat", name: "Pat Known", email: null }] } : { rows: [] })],
     [/FROM contacts WHERE silo = \$1 AND lower\(email\) = lower\(\$2\)/, { rows: [] }],
     [/INSERT INTO contacts/, { rows: [{ id: "ct-new" }] }],
   ]));

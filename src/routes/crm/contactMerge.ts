@@ -11,6 +11,7 @@ import { resolveSiloFromRequest } from "../../middleware/silo.js";
 import { logWarnSwallowed } from "../../lib/logWarnSwallowed.js"; // BF_SERVER_SILENT_QUERIES_v678
 import { CONTACT_MERGE_FIELDS, pickFieldChoices } from "../../modules/crmUnify/duplicates.js"; // BF_SERVER_v856_CRM_UNIFY
 import { resolveContactSurvivor } from "../../modules/crmUnify/mergeChain.js"; // BF_SERVER_v856_CRM_UNIFY
+import { crmActorId, setCrmActor } from "../../lib/crmActor.js"; // BF_SERVER_CRM_HISTORY_RECYCLE_v1
 
 const router = Router({ mergeParams: true });
 router.use(requireAuth);
@@ -231,6 +232,7 @@ export async function mergeContactsHandler(req: any, res: any): Promise<any> {
 
     try {
       await client.query("BEGIN");
+      await setCrmActor(client, crmActorId(req), "merge"); // BF_SERVER_CRM_HISTORY_RECYCLE_v1
 
       const sv = await client.query(
         `SELECT * FROM contacts WHERE id = $1::uuid AND silo = $2 FOR UPDATE`,
