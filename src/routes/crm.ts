@@ -18,6 +18,7 @@ import { createContact } from "../services/contacts.js";
 import { getStorage } from "../lib/storage/index.js"; // BF_SERVER_CONTACT_DOCUMENTS_v1
 import notesRoutes from "./crm/notes.js";
 import contactMergeRoutes from "./crm/contactMerge.js"; // BF_SERVER_CONTACT_MERGE_v1
+import historyRecycleRoutes from "./crm/historyRecycle.js"; // BF_SERVER_CRM_HISTORY_RECYCLE_v1
 import emailsRoutes from "./crm/emails.js";
 import meetingsRoutes from "./crm/meetings.js";
 import callsActivityRoutes from "./crm/calls.js";
@@ -39,6 +40,7 @@ import { ownerFilterSql, scopeForRequest, visibleIds } from "../visibility/scope
 import { scopedRequest } from "../visibility/scopedDb.js"; // BF_SERVER_v870_CRM_DATA_MODEL
 import { customFieldFilters, customFieldSortExpr } from "../customFields/definitions.js"; // BF_SERVER_v870_CRM_DATA_MODEL
 import { checkNewRecordValues, listDefinitions, writeRecordValues } from "../customFields/service.js"; // BF_SERVER_v870_CRM_DATA_MODEL
+import { crmActorId, crmActorParams, crmActorSource, setCrmActor } from "../lib/crmActor.js"; // BF_SERVER_CRM_HISTORY_RECYCLE_v1
 
 const router = Router();
 
@@ -88,6 +90,7 @@ router.post("/unified/tags/apply", async (req: any, res: any, next: any) => {
 });
 // BF_SERVER_v856_CRM_UNIFY - tags, company people/details, duplicates + merge, clean-up, AI summary sources (every silo).
 router.use("/unified", crmUnifyRoutes);
+router.use(historyRecycleRoutes); // BF_SERVER_CRM_HISTORY_RECYCLE_v1 - field history and the recycle bin
 
 // BF_SERVER_BLOCK_BI_ROUND7_OPS_DASHBOARD_v1
 router.get("/leads", safeHandler(async (req: any, res: any) => {
@@ -731,6 +734,8 @@ router.post("/contacts/import", requireCrmWrite, safeHandler(async (req: any, re
   let created = 0;
   let updated = 0;
   let skipped = 0;
+  let matchedByName = 0; // BF_SERVER_CRM_HISTORY_RECYCLE_v1
+  let matchedByPhone = 0;
   // BF_SERVER_v900_IMPORT_OWNER - an Owner column (staff email or full name) assigns each row to that staff member.
   // A value that matches no active staff user falls back to the importer and is counted in owners_unmatched.
   const ownerCache = new Map<string, string | null>();
@@ -764,6 +769,7 @@ router.post("/contacts/import", requireCrmWrite, safeHandler(async (req: any, re
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    await setCrmActor(client, crmActorId(req), "import"); // BF_SERVER_CRM_HISTORY_RECYCLE_v1
     for (const raw of rows) {
       const r = raw ?? {};
       const email = String(r.email ?? "").trim();
@@ -797,34 +803,61 @@ router.post("/contacts/import", requireCrmWrite, safeHandler(async (req: any, re
       const xNoText = r.sms_opt_out === true;
       let xCompanyId: string | null = null;
       if (companyName && has("company_id")) {
-        const co = await client.query(`SELECT id FROM companies WHERE silo = $1 AND lower(name) = lower($2) LIMIT 1`, [silo, companyName]);
+        // BF_SERVER_CRM_HISTORY_RECYCLE_v1 - "Acme Inc." finds "ACME"; an exact spelling still wins.
+        const co = await client.query(
+          `SELECT id FROM companies WHERE silo = $1 AND (lower(name) = lower($2) OR bf_norm_company(name) = bf_norm_company($2))
+             AND bf_norm_company($2) <> '' ORDER BY (lower(name) = lower($2)) DESC LIMIT 1`,
+          [silo, companyName],
+        );
         xCompanyId = co.rows[0]?.id ?? null;
       }
 
+      // BF_SERVER_CRM_HISTORY_RECYCLE_v1 - smarter matching, in order: the same email; else the same person (name with
+      // apostrophes, accents and punctuation ignored) at the same company; else the same phone and a matching name.
+      // A person found by name or phone keeps their email; a different email from the file goes in Secondary email.
       let existingId: string | null = null;
-      // A person with no email on file is matched by name and company, so a later, richer copy of the same list
-      // fills in the email instead of making a second record.
-      {
-        const exName = displayName && companyName ? await client.query(
-          `SELECT * FROM contacts WHERE silo = $1 AND COALESCE(email, '') = '' AND merged_into_id IS NULL
-              AND lower(trim(COALESCE(name, ''))) = lower($2) AND lower(trim(COALESCE(company_name, ''))) = lower($3) LIMIT 1`,
-          [silo, displayName, companyName],
-        ) : { rows: [] as any[] };
-        if (!email) existingId = exName.rows[0]?.id ?? null;
-        else {
-          const exEmail = await client.query(`SELECT id FROM contacts WHERE silo = $1 AND lower(email) = lower($2) LIMIT 1`, [silo, email]);
-          if (!exEmail.rows[0] && exName.rows[0]?.id) {
-            await client.query(`UPDATE contacts SET email = $2 WHERE id = $1`, [exName.rows[0].id, email]);
-          }
-        }
-      }
+      let existingRow: any = null;
+      let matchedLoosely = false;
       if (email) {
         const ex = await client.query(
           `SELECT * FROM contacts WHERE silo = $1 AND lower(email) = lower($2) LIMIT 1`,
           [silo, email],
         );
-        existingId = ex.rows[0]?.id ?? null;
-        if (existingId) changed.push({ id: String(existingId), before: ex.rows[0], after: { first_name: fname || null, last_name: lname || null, phone, company_name: companyName, job_title: jobTitle, lead_status: leadStatus } });
+        existingRow = ex.rows[0] ?? null;
+      }
+      if (!existingRow && displayName && companyName) {
+        const exName = await client.query(
+          `SELECT c.* FROM contacts c LEFT JOIN companies co ON co.id = c.company_id
+            WHERE c.silo = $1 AND c.merged_into_id IS NULL
+              AND bf_norm_person(c.name) = bf_norm_person($2) AND bf_norm_person($2) <> ''
+              AND bf_norm_company($3) <> ''
+              AND (bf_norm_company(c.company_name) = bf_norm_company($3) OR bf_norm_company(co.name) = bf_norm_company($3))
+            ORDER BY (COALESCE(c.email, '') = '') DESC, c.created_at LIMIT 1`,
+          [silo, displayName, companyName],
+        );
+        if (exName.rows[0]) { existingRow = exName.rows[0]; matchedByName++; matchedLoosely = true; }
+      }
+      const phone10 = String(phone ?? "").replace(/\D/g, "").slice(-10);
+      if (!existingRow && displayName && phone10.length === 10) {
+        const exPhone = await client.query(
+          `SELECT * FROM contacts
+            WHERE silo = $1 AND merged_into_id IS NULL
+              AND right(regexp_replace(COALESCE(phone, ''), '\\D', '', 'g'), 10) = $2
+              AND bf_same_person_name(name, $3) LIMIT 1`,
+          [silo, phone10, displayName],
+        );
+        if (exPhone.rows[0]) { existingRow = exPhone.rows[0]; matchedByPhone++; matchedLoosely = true; }
+      }
+      if (existingRow) {
+        existingId = String(existingRow.id);
+        if (email && String(existingRow.email ?? "").toLowerCase() !== email.toLowerCase()) {
+          if (!String(existingRow.email ?? "").trim()) {
+            await client.query(`UPDATE contacts SET email = $2 WHERE id = $1`, [existingId, email]);
+          } else if (has("secondary_email") && !String(existingRow.secondary_email ?? "").trim()) {
+            await client.query(`UPDATE contacts SET secondary_email = $2 WHERE id = $1`, [existingId, email]);
+          }
+        }
+        changed.push({ id: existingId, before: existingRow, after: { first_name: fname || null, last_name: lname || null, phone, company_name: companyName, job_title: jobTitle, lead_status: leadStatus } });
       }
 
       if (existingId) {
@@ -834,9 +867,11 @@ router.post("/contacts/import", requireCrmWrite, safeHandler(async (req: any, re
         const overwrite = (col: string, val: any) => {
           if (has(col) && val != null && val !== "") { sets.push(`${col} = $${i}`); vals.push(val); i++; }
         };
-        overwrite("first_name", fname || null);
-        overwrite("last_name", lname || null);
-        overwrite("name", displayName || null);
+        if (!matchedLoosely) { // BF_SERVER_CRM_HISTORY_RECYCLE_v1 - a name match keeps the spelling already on file
+          overwrite("first_name", fname || null);
+          overwrite("last_name", lname || null);
+          overwrite("name", displayName || null);
+        }
         overwrite("phone", phone);
         overwrite("company_name", companyName);
         overwrite("job_title", jobTitle);
@@ -922,7 +957,7 @@ router.post("/contacts/import", requireCrmWrite, safeHandler(async (req: any, re
       emitFieldChanges(silo, c.id, c.before, after, Object.keys(c.after), "import");
     }
   })();
-  return res.json({ ok: true, created, updated, skipped, total: rows.length, owners_unmatched: [...unmatchedOwners].slice(0, 50) });
+  return res.json({ ok: true, created, updated, skipped, total: rows.length, matched_by_name: matchedByName, matched_by_phone: matchedByPhone, owners_unmatched: [...unmatchedOwners].slice(0, 50) });
 }));
 
 // BF_SERVER_CRM_COMPANY_IMPORT_ENDPOINT — upsert companies by name within silo. Mirrors /contacts/import.
@@ -953,6 +988,7 @@ router.post("/companies/import", requireCrmWrite, safeHandler(async (req: any, r
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    await setCrmActor(client, crmActorId(req), "import"); // BF_SERVER_CRM_HISTORY_RECYCLE_v1
     for (const raw of rows) {
       const r = raw ?? {};
       const name = String(r.name ?? "").trim();
@@ -971,9 +1007,15 @@ router.post("/companies/import", requireCrmWrite, safeHandler(async (req: any, r
       }
       const xStaff = Number.isFinite(Number(r.employee_count)) && Number(r.employee_count) > 0 ? Math.round(Number(r.employee_count)) : null;
       const xCustom = importCustom(r.custom_fields);
+      // BF_SERVER_CRM_HISTORY_RECYCLE_v1 - the same company spelled differently ("Acme Inc." / "ACME") or on the same
+      // website domain is one company; an exact name still wins.
+      const xDomain = String(r.domain ?? r.website ?? "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split(/[/?#]/)[0] || null;
       const ex = await client.query(
-        `SELECT id FROM companies WHERE silo = $1 AND lower(name) = lower($2) LIMIT 1`,
-        [silo, name],
+        `SELECT id FROM companies
+          WHERE silo = $1 AND (lower(name) = lower($2) OR (bf_norm_company($2) <> '' AND bf_norm_company(name) = bf_norm_company($2))
+                OR ($3::text IS NOT NULL AND lower(COALESCE(domain, '')) = $3::text))
+          ORDER BY (lower(name) = lower($2)) DESC LIMIT 1`,
+        [silo, name, xDomain],
       );
       const existingId: string | null = ex.rows[0]?.id ?? null;
 
@@ -1247,6 +1289,7 @@ router.post("/contacts/dedupe-merge", requireCrmWrite, safeHandler(async (req: a
   let archived = 0;
   try {
     await client.query("BEGIN");
+    await setCrmActor(client, crmActorId(req), "merge"); // BF_SERVER_CRM_HISTORY_RECYCLE_v1
     const mergeGroups = async (groups: any[]) => {
       for (const g of groups) {
         if (!g.dupIds?.length) continue;
@@ -1363,9 +1406,11 @@ router.patch("/contacts/:id", requireCrmWrite, safeHandler(async (req: any, res:
   // BF_SERVER_v786_WORKFLOW_GRAPH - read the old values so contact.field_changed carries from/to.
   const before = /^[0-9a-f-]{36}$/i.test(id) ? (await pool.query(`SELECT * FROM contacts WHERE id = $1`, [id])).rows[0] ?? null : null;
   params.push(id);
+  params.push(...crmActorParams(req)); // BF_SERVER_CRM_HISTORY_RECYCLE_v1 - field history says who
   const { rows } = await pool.query(
     `UPDATE contacts SET ${updates.join(", ")}, updated_at = NOW()
-     WHERE id = $${i} RETURNING *`,
+       FROM ${crmActorSource(i + 1)}
+     WHERE id = $${i} RETURNING contacts.*`,
     params,
   );
   // BF_SERVER_v907_EMAIL_DOMAIN_COMPANY - a new work email on a contact with no company attaches it to that company.
@@ -1537,9 +1582,11 @@ router.patch("/companies/:id", requireCrmWrite, safeHandler(async (req: any, res
   }
   if (!updates.length) return res.json({ data: null });
   params.push(id);
+  params.push(...crmActorParams(req)); // BF_SERVER_CRM_HISTORY_RECYCLE_v1
   const { rows } = await pool.query(
     `UPDATE companies SET ${updates.join(", ")}, updated_at = NOW()
-     WHERE id = $${i} RETURNING *`,
+       FROM ${crmActorSource(i + 1)}
+     WHERE id = $${i} RETURNING companies.*`,
     params,
   );
   res.json({ data: rows[0] ?? null });
@@ -1551,7 +1598,7 @@ router.delete("/contacts/:id", requireAdmin, safeHandler(async (req: any, res: a
   const silo = String(getSilo(res) ?? req.user?.silo ?? "BF").toUpperCase();
   if (await refuseIfLocked(req, res, "contact", id)) return; // BF_SERVER_v855_RETENTION
   const { rowCount } = await pool.query(
-    `DELETE FROM contacts WHERE id = $1 AND silo = $2`, [id, silo],
+    `DELETE FROM contacts USING ${crmActorSource(3)} WHERE id = $1 AND silo = $2`, [id, silo, ...crmActorParams(req)], // BF_SERVER_CRM_HISTORY_RECYCLE_v1 - goes to the recycle bin
   );
   if (!rowCount) return res.status(404).json({ error: "not_found" });
   res.json({ ok: true });
@@ -1563,7 +1610,7 @@ router.delete("/companies/:id", requireAdmin, safeHandler(async (req: any, res: 
   const silo = String(getSilo(res) ?? req.user?.silo ?? "BF").toUpperCase();
   if (await refuseIfLocked(req, res, "company", id)) return; // BF_SERVER_v855_RETENTION
   const { rowCount } = await pool.query(
-    `DELETE FROM companies WHERE id = $1 AND silo = $2`, [id, silo],
+    `DELETE FROM companies USING ${crmActorSource(3)} WHERE id = $1 AND silo = $2`, [id, silo, ...crmActorParams(req)], // BF_SERVER_CRM_HISTORY_RECYCLE_v1
   );
   if (!rowCount) return res.status(404).json({ error: "not_found" });
   res.json({ ok: true });
@@ -1935,7 +1982,7 @@ router.post('/contacts/bulk-delete', requireCrmWrite, safeHandler(async (req: an
     if (plan.locked.length && await refuseIfAnyLocked(req, res, 'contact', plan.locked)) return;
     return res.status(409).json({ error: 'fk_protected', protectedIds: plan.skipped.map((x) => x.id), skipped: plan.skipped });
   }
-  const out = await pool.query(`DELETE FROM contacts WHERE id = ANY($1::uuid[]) AND silo = $2`, [plan.deletable, silo]);
+  const out = await pool.query(`DELETE FROM contacts USING ${crmActorSource(3)} WHERE id = ANY($1::uuid[]) AND silo = $2`, [plan.deletable, silo, ...crmActorParams(req)]); // BF_SERVER_CRM_HISTORY_RECYCLE_v1
   res.json({ deleted: out.rowCount ?? 0, protectedIds: plan.skipped.map((x) => x.id), skipped: plan.skipped });
 }));
 
@@ -2005,7 +2052,7 @@ router.post('/companies/bulk-delete', safeHandler(async (req: any, res: any) => 
     if (plan.locked.length && await refuseIfAnyLocked(req, res, 'company', plan.locked)) return; // BF_SERVER_v855_RETENTION
     return res.status(409).json({ error: 'fk_protected', protectedIds: plan.skipped.map((x) => x.id), skipped: plan.skipped });
   }
-  const out = await pool.query(`DELETE FROM companies WHERE id = ANY($1::uuid[]) AND silo = $2`, [plan.deletable, silo]);
+  const out = await pool.query(`DELETE FROM companies USING ${crmActorSource(3)} WHERE id = ANY($1::uuid[]) AND silo = $2`, [plan.deletable, silo, ...crmActorParams(req)]); // BF_SERVER_CRM_HISTORY_RECYCLE_v1
   res.json({ deleted: out.rowCount ?? 0, protectedIds: plan.skipped.map((x) => x.id), skipped: plan.skipped });
 }));
 
