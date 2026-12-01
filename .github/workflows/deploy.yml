@@ -17,12 +17,36 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # BF_SERVER_DEPLOY_SKIP_STALE_v1 (2026-12-01) - two merges close together finish CI out of order, and the older
+  # commit's deploy then overwrote staging with older code (Dec 1: #3605 replaced #3607 after it deployed). A CI run
+  # for a commit that is no longer the tip of main now skips its deploy; the tip's own CI run deploys it.
+  check-tip:
+    runs-on: ubuntu-24.04
+    outputs:
+      stale: ${{ steps.tip.outputs.stale }}
+    steps:
+      - id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ "${{ github.event_name }}" != "workflow_run" ]; then echo "stale=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          tip=$(gh api "repos/${{ github.repository }}/commits/main" --jq .sha)
+          if [ "$tip" != "$HEAD_SHA" ]; then
+            echo "main is at $tip; $HEAD_SHA is older, skipping its deploy."
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "stale=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build-and-deploy:
+    needs: check-tip
     runs-on: ubuntu-24.04
     if: >-
+      needs.check-tip.outputs.stale != 'true' && (
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push')
+       github.event.workflow_run.event == 'push'))
 
     env:
       SCM_DO_BUILD_DURING_DEPLOYMENT: false
