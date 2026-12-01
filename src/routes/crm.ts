@@ -20,6 +20,7 @@ import { getStorage } from "../lib/storage/index.js"; // BF_SERVER_CONTACT_DOCUM
 import notesRoutes from "./crm/notes.js";
 import contactMergeRoutes from "./crm/contactMerge.js"; // BF_SERVER_CONTACT_MERGE_v1
 import historyRecycleRoutes from "./crm/historyRecycle.js"; // BF_SERVER_CRM_HISTORY_RECYCLE_v1
+import outlookCardRoutes from "./crm/outlookCard.js"; // BF_SERVER_OUTLOOK_CARD_v1
 import emailContactSettingsRoutes from "./crm/emailContactSettings.js"; // BF_SERVER_EMAIL_CONTACTS_v1
 import activityPreviewRoutes from "./crm/activityPreviews.js"; // BF_SERVER_ACTIVITY_PREVIEWS_v1
 import emailsRoutes from "./crm/emails.js";
@@ -94,6 +95,7 @@ router.post("/unified/tags/apply", async (req: any, res: any, next: any) => {
 // BF_SERVER_v856_CRM_UNIFY - tags, company people/details, duplicates + merge, clean-up, AI summary sources (every silo).
 router.use("/unified", crmUnifyRoutes);
 router.use(historyRecycleRoutes); // BF_SERVER_CRM_HISTORY_RECYCLE_v1 - field history and the recycle bin
+router.use(outlookCardRoutes); // BF_SERVER_OUTLOOK_CARD_v1 - the Outlook sidebar
 router.use(emailContactSettingsRoutes); // BF_SERVER_EMAIL_CONTACTS_v1
 router.use(activityPreviewRoutes); // BF_SERVER_ACTIVITY_PREVIEWS_v1
 
