@@ -264,7 +264,8 @@ router.get("/", safeHandler(async (req: any, res: any) => {
     `SELECT t.id, t.title, t.body, t.type, t.status, t.priority, t.due_at, t.reminder_at,
             t.queue_id, q.name AS queue_name, t.assignee_user_id, COALESCE(u.first_name || ' ' || u.last_name, u.email) AS assignee_name,
             t.contact_id, c.name AS contact_name, t.company_id, co.name AS company_name,
-            t.completed_at, t.created_at
+            t.completed_at, t.created_at,
+            COALESCE((SELECT json_agg(x.remind_at ORDER BY x.remind_at) FROM task_extra_reminders x WHERE x.task_id = t.id AND x.sent_at IS NULL), '[]'::json) AS extra_reminders -- BF_SERVER_TASK_BULK_REMINDERS_v1
        FROM tasks t
        LEFT JOIN task_queues q ON q.id = t.queue_id
        LEFT JOIN users u ON u.id = t.assignee_user_id
@@ -365,6 +366,7 @@ router.post("/", replayKey("tasks"), safeHandler(async (req: any, res: any) => {
   );
   // BF_SERVER_BLOCK_v_TASKS_TODO_SYNC_v1 - mirror to the assignee's Microsoft To Do (fire-and-forget)
   void mirrorTaskToTodo(pool, { id: r.rows[0].id, userId: assignee, graphId: null, contactId: s(b.contact_id) ?? null, title, body: s(b.body) ?? null, dueAt: b.due_at || null, reminderAt: b.reminder_at || null, priority, status: "open" });
+  if (Array.isArray(b.extra_reminders)) await setExtraReminders(r.rows[0].id, b.extra_reminders); // BF_SERVER_TASK_BULK_REMINDERS_v1
   respondOk(res, { id: r.rows[0].id });
 }));
 
@@ -396,6 +398,7 @@ router.patch("/:id", safeHandler(async (req: any, res: any) => {
   );
   if (!r.rowCount) { respondError(res, 404, "task_not_found"); return; }
   if (status === "COMPLETED") resumeIfSequenceTask(r.rows); // BF_SERVER_SEQ_TASK_STEP_v1
+  if (Array.isArray(b.extra_reminders)) await setExtraReminders(r.rows[0].id, b.extra_reminders); // BF_SERVER_TASK_BULK_REMINDERS_v1
   { const t = r.rows[0]; void mirrorTaskToTodo(pool, { id: t.id, userId: t.assignee_user_id, graphId: t.graph_id, title: t.title, body: t.body, dueAt: t.due_at, reminderAt: t.reminder_at, priority: t.priority, status: t.status === "COMPLETED" ? "done" : "open" }); }
   respondOk(res, { ok: true });
 }));
@@ -416,6 +419,21 @@ router.post("/:id/complete", safeHandler(async (req: any, res: any) => {
   { const t = r.rows[0]; void mirrorTaskToTodo(pool, { id: t.id, userId: t.assignee_user_id, graphId: t.graph_id, title: t.title, body: t.body, dueAt: t.due_at, reminderAt: t.reminder_at, priority: t.priority, status: "done" }); }
   respondOk(res, { ok: true });
 }));
+
+// BF_SERVER_TASK_BULK_REMINDERS_v1 - up to five more reminders on a task besides reminder_at. Saving a list replaces the
+// reminders not yet sent; the reminders worker sends each one once.
+const MAX_EXTRA_REMINDERS = 5;
+async function setExtraReminders(taskId: string, list: unknown[]): Promise<void> {
+  const times = [...new Set(list.map((v) => String(v ?? "")).filter((v) => !Number.isNaN(Date.parse(v))))]
+    .map((v) => new Date(v).toISOString()).slice(0, MAX_EXTRA_REMINDERS);
+  await pool.query(`DELETE FROM task_extra_reminders WHERE task_id::text = $1 AND sent_at IS NULL`, [taskId]);
+  if (times.length) {
+    await pool.query(
+      `INSERT INTO task_extra_reminders (task_id, remind_at) SELECT $1::uuid, unnest($2::timestamptz[])`,
+      [taskId, times]
+    );
+  }
+}
 
 router.post("/bulk", safeHandler(async (req: any, res: any) => {
   const silo = resolveSiloFromRequest(req);
@@ -441,6 +459,63 @@ router.post("/bulk", safeHandler(async (req: any, res: any) => {
     const r = await pool.query(
       `UPDATE tasks SET queue_id = $3::uuid, updated_at = now() WHERE id::text = ANY($1) AND silo = $2 AND deleted_at IS NULL`,
       [ids, silo, queueId]
+    );
+    respondOk(res, { updated: r.rowCount }); return;
+  }
+  // BF_SERVER_TASK_BULK_REMINDERS_v1 (Todd 2026-12-01, HubSpot parity) - more bulk tools on the task list: hand tasks to
+  // someone else, change priority, set or push the due date, and add a reminder.
+  if (action === "reassign") {
+    const to = s(req.body?.assignee_user_id);
+    if (!to) { respondError(res, 400, "assignee_required"); return; }
+    const u = await pool.query(`SELECT 1 FROM users WHERE id::text = $1 AND deleted_at IS NULL`, [to]);
+    if (!u.rowCount) { respondError(res, 400, "assignee_not_found"); return; }
+    const r = await pool.query(
+      `UPDATE tasks SET assignee_user_id = $3::uuid, updated_at = now()
+        WHERE id::text = ANY($1) AND silo = $2 AND deleted_at IS NULL AND status <> 'COMPLETED'
+        RETURNING id, title, body, priority, due_at, reminder_at, assignee_user_id, graph_id`,
+      [ids, silo, to]
+    );
+    for (const t of r.rows as any[]) void mirrorTaskToTodo(pool, { id: t.id, userId: t.assignee_user_id, graphId: t.graph_id ?? null, title: t.title, body: t.body, dueAt: t.due_at, reminderAt: t.reminder_at, priority: t.priority, status: "open" });
+    respondOk(res, { updated: r.rowCount }); return;
+  }
+  if (action === "set_priority") {
+    const priority = PRIORITIES.includes(req.body?.priority) ? req.body.priority : null;
+    if (!priority) { respondError(res, 400, "priority_required"); return; }
+    const r = await pool.query(
+      `UPDATE tasks SET priority = $3, updated_at = now() WHERE id::text = ANY($1) AND silo = $2 AND deleted_at IS NULL`,
+      [ids, silo, priority]
+    );
+    respondOk(res, { updated: r.rowCount }); return;
+  }
+  if (action === "set_due") {
+    const dueAt = s(req.body?.due_at);
+    const shiftDays = Number(req.body?.shift_days);
+    if (dueAt && !Number.isNaN(Date.parse(dueAt))) {
+      const r = await pool.query(
+        `UPDATE tasks SET due_at = $3::timestamptz, updated_at = now() WHERE id::text = ANY($1) AND silo = $2 AND deleted_at IS NULL AND status <> 'COMPLETED'`,
+        [ids, silo, dueAt]
+      );
+      respondOk(res, { updated: r.rowCount }); return;
+    }
+    if (Number.isInteger(shiftDays) && shiftDays !== 0 && Math.abs(shiftDays) <= 365) {
+      const r = await pool.query(
+        `UPDATE tasks SET due_at = COALESCE(due_at, now()) + make_interval(days => $3::int), updated_at = now()
+          WHERE id::text = ANY($1) AND silo = $2 AND deleted_at IS NULL AND status <> 'COMPLETED'`,
+        [ids, silo, shiftDays]
+      );
+      respondOk(res, { updated: r.rowCount }); return;
+    }
+    respondError(res, 400, "due_at_or_shift_days_required"); return;
+  }
+  if (action === "add_reminder") {
+    const at = s(req.body?.remind_at);
+    if (!at || Number.isNaN(Date.parse(at))) { respondError(res, 400, "remind_at_required"); return; }
+    const r = await pool.query(
+      `INSERT INTO task_extra_reminders (task_id, remind_at)
+       SELECT t.id, $3::timestamptz FROM tasks t
+        WHERE t.id::text = ANY($1) AND t.silo = $2 AND t.deleted_at IS NULL AND t.status <> 'COMPLETED'
+          AND (SELECT count(*) FROM task_extra_reminders x WHERE x.task_id = t.id AND x.sent_at IS NULL) < $4`,
+      [ids, silo, at, MAX_EXTRA_REMINDERS]
     );
     respondOk(res, { updated: r.rowCount }); return;
   }

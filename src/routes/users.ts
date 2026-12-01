@@ -9,6 +9,7 @@ import {
   deleteUser,
 } from "../services/users.service.js";
 import adminUserRoutes from "../modules/users/users.routes.js";
+import copyAccessRoutes from "./userCopyAccess.js"; // BF_SERVER_COPY_ACCESS_v1
 import { ALL_ROLES, ROLES } from "../auth/roles.js";
 import { safeHandler } from "../middleware/safeHandler.js"; // BF_SERVER_v789_SAFE_HANDLERS
 
@@ -81,6 +82,7 @@ router.delete(
   requireAuthorization({ roles: [ROLES.ADMIN] }),
   deleteUser
 );
+router.use("/", requireAuth, requireAuthorization({ roles: [ROLES.ADMIN] }), copyAccessRoutes); // BF_SERVER_COPY_ACCESS_v1
 router.use(
   "/",
   requireAuth,

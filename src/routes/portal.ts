@@ -414,7 +414,8 @@ router.get(
           -- BF_SERVER_BROKER_PIPELINE_v724 - which broker sent it, and the split status.
           CASE WHEN a.source = 'broker_import' THEN COALESCE(a.metadata->'broker_import'->>'broker_name', 'Partner broker') END AS broker_name,
           (SELECT d.status FROM broker_deal_confirmations d WHERE d.application_id = a.id::text LIMIT 1) AS broker_split_status,
-          a.metadata->'lender_referral'->>'status' AS lender_referral_status -- BF_SERVER_v827_REFERRAL_PIPELINE_CARD
+          a.metadata->'lender_referral'->>'status' AS lender_referral_status, -- BF_SERVER_v827_REFERRAL_PIPELINE_CARD
+          a.board_position -- BF_SERVER_BOARD_ORDER_v1
         FROM applications a
         LEFT JOIN companies c ON c.id = a.company_id
         LEFT JOIN LATERAL (
@@ -435,7 +436,7 @@ router.get(
         LEFT JOIN contacts pt ON pt.id = pc.contact_id
         LEFT JOIN users u    ON u.id = a.owner_user_id
         WHERE ${where.join(" AND ")}
-        ORDER BY a.updated_at DESC
+        ORDER BY a.board_position ASC NULLS LAST, a.updated_at DESC -- BF_SERVER_BOARD_ORDER_v1: hand-sorted cards first
         LIMIT 500
       `;
       const result = await runQuery(sql, values);
@@ -480,6 +481,7 @@ router.get(
         broker_split_status: r.broker_split_status ?? null,
         lender_referral_status: r.lender_referral_status ?? null, // BF_SERVER_v827_REFERRAL_PIPELINE_CARD
         custom_fields: r.custom_fields ?? {}, // BF_SERVER_v870_CRM_DATA_MODEL
+        board_position: r.board_position ?? null, // BF_SERVER_BOARD_ORDER_v1
       }));
       return res.json({
         stages: PIPELINE_STAGES,
@@ -498,6 +500,31 @@ router.get(
       res.status(200).json({ stages: PIPELINE_STAGES, applications: [], items: [], _error: { code, message } });
     }
   })
+);
+
+// BF_SERVER_BOARD_ORDER_v1 (Todd 2026-12-01, HubSpot parity) - manual sort on the pipeline board. The board sends the
+// card ids of one column in the order staff dragged them into:
+//   POST /api/portal/applications/board-order { stage, ids: [...] }
+// Each card gets its place; cards in another stage or silo are left alone. Moving a card to another stage clears its
+// place (bf_clear_board_position_trg) so it lands in the normal order there.
+router.post(
+  "/applications/board-order",
+  requireAuth,
+  requireAuthorization({ roles: [ROLES.ADMIN, ROLES.STAFF] }),
+  portalLimiter,
+  safeHandler(async (req: any, res: any) => {
+    const stage = String(req.body?.stage ?? "").trim();
+    const ids: string[] = Array.isArray(req.body?.ids) ? req.body.ids.map((v: unknown) => String(v)).slice(0, 500) : [];
+    if (!stage || !ids.length) return res.status(400).json({ error: "stage_and_ids_required" });
+    const silo = String(getSilo(res) ?? "BF").toUpperCase();
+    const r = await pool.query(
+      `UPDATE applications a SET board_position = o.pos
+         FROM unnest($1::text[]) WITH ORDINALITY AS o(id, pos)
+        WHERE a.id::text = o.id AND UPPER(a.silo) = $2 AND a.pipeline_state = $3`,
+      [ids, silo, stage],
+    );
+    res.json({ ok: true, updated: r.rowCount ?? 0 });
+  }),
 );
 
 router.get(
