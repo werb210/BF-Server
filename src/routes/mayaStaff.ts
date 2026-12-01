@@ -12,7 +12,8 @@ import { logError } from "../observability/logger.js";
 import { sendgridConfigured, sendOne, mergeFields } from "../services/sendgridService.js"; // BF_SERVER_MAYA_MKT_TOOLS_v1
 import { smsMarketingConfigured, sendMarketingSms, renderMarketingSms } from "../services/marketingSms.js"; // BF_SERVER_MAYA_MKT_TOOLS_v1
 import { countEmailRecipients, runEmailSend, countSmsRecipients, runSmsSend, phone10 } from "../services/marketingSendRunner.js"; // BF_SERVER_MAYA_MKT_TOOLS_v1
-import { createLandingPageFromHtml, withViewInBrowser } from "../services/landingPage.service.js"; // BF_SERVER_MAYA_MKT_TOOLS_v1
+import { createLandingPageFromHtml, withViewInBrowser } from "../services/landingPage.service.js";
+import { brokenLinksMessage, findBrokenLinks } from "../marketing/linkCheck.js"; // BF_SERVER_CAMPAIGN_LINK_CHECK_v1 // BF_SERVER_MAYA_MKT_TOOLS_v1
 import { runPipelineQuery } from "../services/mayaPipelineQuery.js";
 import { retrieveContext } from "../modules/ai/knowledge.service.js";
 import { parseAndResolveMentions } from "../services/notes/mentions.js"; // BF_SERVER_MAYA_CRM_TOOLS_v1
@@ -1766,6 +1767,10 @@ router.post(
           await audit({ audience: "staff", tool: "marketing.send_campaign", args: { channel, tag, preview: true, pending_action_id }, ok: true, summary, sessionId: sid, userId: staffUserId });
           return res.json({ ok: true, preview: true, channel: "sms", tag, recipients: total, pending_action_id, expires_in_minutes: MAYA_MKT_PREVIEW_TTL_MINUTES, summary });
         }
+        { // BF_SERVER_CAMPAIGN_LINK_CHECK_v1
+          const linkProblems = await findBrokenLinks(body);
+          if (linkProblems.length) return res.status(400).json({ ok: false, error: "broken_links", summary: brokenLinksMessage(linkProblems), brokenLinks: linkProblems });
+        }
         const smsClaim = await claim(fingerprint);
         if (!smsClaim.ok) return res.status(smsClaim.status).json({ ok: false, error: smsClaim.error });
         if (total === 0) return res.json({ ok: true, recipients: 0, smsSent: 0, emailSent: 0, failed: 0 });
@@ -1799,6 +1804,10 @@ router.post(
         const summary = `PREVIEW: this email would reach ${total} recipient(s)${tag ? ` in segment '${tag}'` : " (entire opted-in email audience)"}. Nothing was sent. Confirm to send.`;
         await audit({ audience: "staff", tool: "marketing.send_campaign", args: { channel, tag, preview: true, pending_action_id }, ok: true, summary, sessionId: sid, userId: staffUserId });
         return res.json({ ok: true, preview: true, channel: "email", tag, recipients: total, pending_action_id, expires_in_minutes: MAYA_MKT_PREVIEW_TTL_MINUTES, summary });
+      }
+      { // BF_SERVER_CAMPAIGN_LINK_CHECK_v1 - a broken link stops the send, as on the Marketing screen.
+        const linkProblems = await findBrokenLinks(html);
+        if (linkProblems.length) return res.status(400).json({ ok: false, error: "broken_links", summary: brokenLinksMessage(linkProblems), brokenLinks: linkProblems });
       }
       const emailClaim = await claim(fingerprint);
       if (!emailClaim.ok) return res.status(emailClaim.status).json({ ok: false, error: emailClaim.error });
