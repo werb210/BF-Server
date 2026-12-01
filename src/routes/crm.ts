@@ -1009,9 +1009,9 @@ router.post("/companies/import", requireCrmWrite, safeHandler(async (req: any, r
       const region = String(r.region ?? "").trim() || null;
       const financing = splitList(r.types_of_financing);
       const tags = splitList(r.tags);
-      // BF_SERVER_v971_IMPORT_LIST_FIELDS - optional website, phone, mailing address, head count and research fields.
+      // BF_SERVER_v971_IMPORT_LIST_FIELDS - optional website, phone, mailing address, head count and research fields. BF_SERVER_COMPANY_IMPORT_EMAIL_v1 - and the company email.
       const xText: Record<string, string | null> = {};
-      for (const col of ["website", "phone", "address_street", "address_city", "address_state", "address_zip", "address_country", "country", "province"]) {
+      for (const col of ["website", "phone", "email", "address_street", "address_city", "address_state", "address_zip", "address_country", "country", "province"]) {
         xText[col] = String(r[col] ?? "").trim() || null;
       }
       const xStaff = Number.isFinite(Number(r.employee_count)) && Number(r.employee_count) > 0 ? Math.round(Number(r.employee_count)) : null;
