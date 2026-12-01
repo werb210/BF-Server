@@ -172,6 +172,21 @@ export async function recordReply(db: Db, input: { contactId: string; at: Date; 
     [input.contactId, input.at, kind, input.subject ? String(input.subject).slice(0, 300) : null, snippet, input.mailbox ?? null, closes],
   );
   await logEvent(db, input.contactId, "replied", { kind, subject: input.subject ?? null, mailbox: input.mailbox ?? null }, null, input.at);
+  // BF_SERVER_REPLY_STOP_UNSUBSCRIBE_v1 - a reply asking to stop unsubscribes the person from this business's email only
+  // (the silo the contact is in), the same way an unsubscribe link does.
+  if (kind === "unsubscribe") {
+    await db.query(
+      `WITH c AS (SELECT lower(btrim(email)) AS email, coalesce(silo, 'BF') AS silo FROM contacts WHERE id = $1 AND coalesce(btrim(email), '') <> ''),
+            s AS (
+              INSERT INTO email_suppressions (email, reason, source, brands) SELECT email, 'unsubscribe', 'reply', ARRAY[silo] FROM c
+              ON CONFLICT (email) DO UPDATE SET last_seen_at = now(), events = email_suppressions.events + 1,
+                brands = CASE WHEN email_suppressions.brands IS NULL THEN NULL
+                              ELSE ARRAY(SELECT DISTINCT unnest(email_suppressions.brands || EXCLUDED.brands)) END
+              RETURNING 1)
+       UPDATE contacts SET marketing_opt_out = true, updated_at = now() WHERE id = $1 AND (SELECT count(*) FROM s) >= 0`,
+      [input.contactId],
+    );
+  }
   return kind;
 }
 

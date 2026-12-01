@@ -25,6 +25,10 @@ export function replyBody(raw: unknown, max = 600): string {
 
 export function classifyReply(subject: unknown, body: unknown): ReplyKind {
   const t = `${String(subject ?? "")}\n${replyBody(body)}`.toLowerCase();
+  // BF_SERVER_REPLY_STOP_UNSUBSCRIBE_v1 (Todd 2026-12-01) - a reply whose first line is just "STOP" (or "unsubscribe",
+  // "remove me", "opt out") is an unsubscribe, whatever signature follows it.
+  const firstLine = replyBody(body).split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+  if (/^(stop|unsubscribe|remove( me)?|opt[- ]?out|stop all)[\s.!]*$/i.test(firstLine)) return "unsubscribe";
   if (has(t, /\b(unsubscribe|remove me|take me off|stop (emailing|sending|contacting)|do not (email|contact)|don't (email|contact)|opt(ed)? out)\b/)) return "unsubscribe";
   if (has(t, /\b(no longer (with|at|work)|not the (right|correct) (person|contact)|wrong (person|contact)|you (should|may want to|might want to) (contact|reach|speak)|please (contact|reach out to)|i've (left|retired)|has left)\b/)) return "wrong_person";
   if (has(t, /\b(not interested|no thanks|no thank you|we('| a)re (all set|good|covered)|we already have|not a fit|pass on this|no need)\b/)) return "not_interested";

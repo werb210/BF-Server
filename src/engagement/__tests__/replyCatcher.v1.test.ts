@@ -28,3 +28,11 @@ describe("reply catcher and digest timing", () => {
     expect(sentTo(m)).toEqual(["pat@bank.test", "ops@lender.test"]);
   });
 });
+
+describe("BF_SERVER_REPLY_STOP_UNSUBSCRIBE_v1", () => {
+  it("a reply that is just STOP is an unsubscribe", () => {
+    expect(classifyReply("Re: Where the details come from", "STOP\n\nBest Regards\nEdward DeAngelis")).toBe("unsubscribe");
+    expect(classifyReply("Re: hi", "Remove me.")).toBe("unsubscribe");
+    expect(classifyReply("Re: hi", "Stop by our office next week")).not.toBe("unsubscribe");
+  });
+});
