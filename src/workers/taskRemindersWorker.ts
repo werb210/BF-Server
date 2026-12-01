@@ -51,6 +51,26 @@ async function runReminders(pool: Pool): Promise<void> {
   );
 }
 
+// BF_SERVER_TASK_BULK_REMINDERS_v1 - the extra reminders (task_extra_reminders), each sent once like the main one.
+export async function runExtraReminders(pool: Pool): Promise<void> {
+  const claimed = await pool.query<{ task_id: string }>(
+    `UPDATE task_extra_reminders x SET sent_at = now()
+      WHERE x.sent_at IS NULL AND x.remind_at <= now()
+      RETURNING x.task_id`
+  );
+  const ids = [...new Set((claimed?.rows ?? []).map((r) => String(r.task_id)))];
+  if (!ids.length) return;
+  const inserted = await pool.query<NewNotice>(
+    `INSERT INTO notifications (user_id, type, ref_table, ref_id, body, context_url)
+     SELECT t.assignee_user_id, 'task_reminder', 'tasks', t.id::text, 'Task reminder: ' || t.title, '/tasks'
+       FROM tasks t
+      WHERE t.id::text = ANY($1) AND t.deleted_at IS NULL AND t.status <> 'COMPLETED' AND t.assignee_user_id IS NOT NULL
+     RETURNING user_id, body`,
+    [ids]
+  );
+  await pushTaskNotices(inserted?.rows, "Task reminder");
+}
+
 function nextDue(due: Date, interval: number, unit: string): Date {
   const d = new Date(due.getTime());
   if (unit === "DAY") d.setUTCDate(d.getUTCDate() + interval);
@@ -125,6 +145,7 @@ async function runDigest(pool: Pool): Promise<void> {
 export function startTaskRemindersWorker(pool: Pool): { stop: () => void } {
   const tickUnclaimed = async () => {
     try { await runReminders(pool); } catch (e) { console.error("[tasks-worker] reminders", e instanceof Error ? e.message : e); }
+    try { await runExtraReminders(pool); } catch (e) { console.error("[tasks-worker] extra reminders", e instanceof Error ? e.message : e); }
     try { await runRecurrenceCatchup(pool); } catch (e) { console.error("[tasks-worker] recurrence", e instanceof Error ? e.message : e); }
     try { await runDigest(pool); } catch (e) { console.error("[tasks-worker] digest", e instanceof Error ? e.message : e); }
   };
