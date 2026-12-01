@@ -942,6 +942,26 @@ router.get("/send-jobs/:id", safeHandler(async (req: any, res: any) => {
   respondOk(res, r.rows[0] || { error: "not found" });
 }));
 
+// BF_SERVER_CAMPAIGN_RECIPIENTS_v1 (Todd 2026-12-01) - who a campaign went to, and who opened or clicked, so a
+// follow-up (an apology for a broken link, a reminder) can go to exactly those people.
+//   GET /api/marketing/send-jobs/:id/recipients?engaged=clicked|opened
+router.get("/send-jobs/:id/recipients", safeHandler(async (req: any, res: any) => {
+  const silo = resolveSiloFromRequest(req);
+  const engaged = req.query.engaged === "clicked" ? "clicked" : req.query.engaged === "opened" ? "opened" : null;
+  const r = await pool.query(
+    `SELECT cs.contact_id::text AS contact_id, c.name, c.email, cs.sent_at, cs.opened_at, cs.clicked_at
+       FROM campaign_sends cs
+       JOIN marketing_send_jobs j ON j.id = cs.job_id AND j.silo = $2
+       LEFT JOIN contacts c ON c.id = cs.contact_id
+      WHERE cs.job_id::text = $1
+        AND ($3::text IS NULL OR ($3::text = 'clicked' AND cs.clicked_at IS NOT NULL) OR ($3::text = 'opened' AND cs.opened_at IS NOT NULL))
+      ORDER BY COALESCE(cs.clicked_at, cs.opened_at, cs.sent_at) DESC
+      LIMIT 10000`,
+    [String(req.params.id), silo, engaged],
+  );
+  respondOk(res, { count: r.rows.length, recipients: r.rows });
+}));
+
 // BF_SERVER_SEND_HOLD_WINDOW_v1 - cancel a queued blast during its hold window.
 // BF_SERVER_SEND_KILL_SWITCH_v1 - a queued job (hold window, not started) is
 // canceled outright; a running job is flagged cancel_requested so the send
