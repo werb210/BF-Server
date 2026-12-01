@@ -8,8 +8,28 @@ import { Router } from "express";
 import { pool } from "../../db.js";
 import { safeHandler } from "../../middleware/safeHandler.js";
 import { FREE_EMAIL_DOMAINS } from "../../modules/crmUnify/webSource.js";
+import { fetchBiPerson } from "../../services/crm/contactContext.js";
 
 const router = Router();
+
+// BF_SERVER_OUTLOOK_CARD_BI_v1 - BI contacts live in BI-Server's database, so the card asks BI-Server for the
+// sender (the same person summary Maya uses) and adds it as a BI card. A slow or failing BI-Server leaves the BF
+// results as they are.
+
+export function biCardFrom(bi: any): any | null {
+  const c = bi?.contact;
+  if (!c?.id) return null;
+  return {
+    id: String(c.id), silo: "BI", name: c.name || null, job_title: c.job_title || null,
+    company: c.company_name || c.organization_name || null, lead_status: c.lifecycle_stage || null,
+    outreach_status: c.outreach_status || null, owner: null, last_activity_at: null,
+    applications: (Array.isArray(bi.applications) ? bi.applications : []).slice(0, 3).map((a: any) => ({
+      id: String(a.id), name: a.business_name || a.public_id || "PGI application",
+      pipeline_state: a.stage || "", requested_amount: a.coverage_amount ?? null,
+    })),
+    path: `${SILO_PATH.BI}/contacts/${c.id}`,
+  };
+}
 
 const SILO_PATH: Record<string, string> = { BF: "/crm", SLF: "/crm", KS: "/silo/ks/crm", BI: "/silo/bi/crm" };
 
@@ -48,11 +68,17 @@ router.get("/outlook-card", safeHandler(async (req: any, res: any) => {
        FROM applications a WHERE a.contact_id::text = ANY($1::text[]) ORDER BY a.created_at DESC LIMIT 20`,
     [ids],
   ) : { rows: [] as any[] };
-  const contacts = (c.rows as any[]).map((r) => ({
+  let biCard: any = null;
+  if (silos.includes("BI")) {
+    try { biCard = biCardFrom(await fetchBiPerson(email, null)); }
+    catch (error) { console.warn("[outlook-card] bi_lookup_failed", { message: (error as Error)?.message }); }
+  }
+  const contacts = (c.rows as any[]).filter((r) => !biCard || r.silo !== "BI").map((r) => ({
     ...r,
     applications: (apps.rows as any[]).filter((a) => a.contact_id === r.id).slice(0, 3),
     path: `${SILO_PATH[r.silo] ?? "/crm"}/contacts/${r.id}`,
   }));
+  if (biCard) contacts.push(biCard);
   let companies: any[] = [];
   const domain = email.split("@")[1]!;
   if (!contacts.length && !FREE_EMAIL_DOMAINS.has(domain)) {

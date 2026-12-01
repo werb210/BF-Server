@@ -10,6 +10,14 @@ vi.mock("../modules/automation/automationEngine.js", async (importOriginal) => (
   emitAutomationEvent: vi.fn(async () => undefined),
 }));
 
+vi.mock("../services/crm/contactContext.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  fetchBiPerson: vi.fn(async (email: string) => email.startsWith("lender@")
+    ? { ok: true, contact: { id: "bi-1", name: "Lena Lender", job_title: "VP Credit", company_name: "Northbank", lifecycle_stage: "lead" },
+        applications: [{ id: "a1", business_name: "Widget Co", stage: "quoted", coverage_amount: 500000 }] }
+    : null),
+}));
+
 const tag = "olk" + Math.floor(Math.random() * 1e9);
 async function app() {
   const { default: crm } = await import("../routes/crm.js");
@@ -41,5 +49,14 @@ describe("Outlook sidebar card", () => {
     const r = await request(await app()).get(`/api/crm/outlook-card?email=bob@${tag}.test`).set("Authorization", bearer("Admin"));
     expect(r.body.contacts).toHaveLength(0);
     expect(r.body.companies[0]).toMatchObject({ name: `Acme ${tag}` });
+  });
+
+  it("adds the BI contact from BI-Server for staff who use BI", async () => {
+    const r = await request(await app()).get(`/api/crm/outlook-card?email=lender@${tag}.test`).set("Authorization", bearer("Admin"));
+    expect(r.status).toBe(200);
+    expect(r.body.contacts).toHaveLength(1);
+    expect(r.body.contacts[0]).toMatchObject({ silo: "BI", name: "Lena Lender", job_title: "VP Credit", company: "Northbank", path: "/silo/bi/crm/contacts/bi-1" });
+    expect(r.body.contacts[0].applications[0]).toMatchObject({ name: "Widget Co", pipeline_state: "quoted", requested_amount: 500000 });
+    expect(r.body.companies).toHaveLength(0);
   });
 });
