@@ -45,3 +45,13 @@ describe("auto-reply detection v2", () => {
     expect(isAutoReply("Re: hi", "ok", [{ name: "Auto-Submitted", value: "no" }])).toBe(false);
   });
 });
+
+describe("BF_SERVER_AUTO_REPLY_NAME_DASH_v1", () => {
+  it("reads the name before an em dash", () => {
+    const r = parseAutoReply("Automatic reply: An option your borrowers may not know about",
+      "Thank you for reaching out. Roxanne Reed is no longer with CCI. For assistance, please contact: Atiya Ward —award@ccifund.org. Your message has not been forwarded.",
+      "rreed@ccifund.org");
+    expect(r).toEqual({ autoReply: true, left: true, referrals: [{ email: "award@ccifund.org", name: "Atiya Ward", phone: null }] });
+  });
+});
+
