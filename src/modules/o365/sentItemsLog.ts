@@ -70,6 +70,9 @@ export async function logSentMessage(pool: Pool, userId: string, message: SentMe
   } catch (err) {
     console.warn("[sent-items] creating contacts from sent mail failed; logging to existing contacts only", { message: err instanceof Error ? err.message : String(err) });
   }
+  // BF_SERVER_BI_EMAIL_CONTACTS_v1 - BI contacts live in BI-Server: a BI staff member's sent mail goes there, which
+  // creates new contacts by the same setting and logs the email on their BI timeline.
+  if (silo === "BI") await sendToBi(pool, userId, message, recipients);
   // BF_SERVER_v850_KS_CRM - Keystone (KS) contacts are matched too; each row is logged in the contact's own silo.
   const matched = await pool.query<{ id: string; silo?: string | null }>(
     `SELECT id, silo FROM contacts
@@ -94,4 +97,22 @@ export async function logSentMessage(pool: Pool, userId: string, message: SentMe
     written += result.rowCount ?? 0;
   }
   return written;
+}
+
+async function sendToBi(pool: Pool, userId: string, message: SentMessage, recipients: string[]): Promise<void> {
+  try {
+    const [{ getEmailContactSettings }, { postBi }] = await Promise.all([import("../crm/emailContacts.js"), import("../../engagement/notify.js")]);
+    const settings = await getEmailContactSettings(pool);
+    const who = await pool.query<{ name: string | null }>(
+      `SELECT NULLIF(btrim(COALESCE(first_name, '') || ' ' || COALESCE(last_name, '')), '') AS name FROM users WHERE id::text = $1 LIMIT 1`, [userId]);
+    const named = [...(message.toRecipients ?? []), ...(message.ccRecipients ?? [])]
+      .map((e) => ({ address: String(e?.emailAddress?.address ?? "").trim().toLowerCase(), name: e?.emailAddress?.name ?? null }))
+      .filter((r) => recipients.includes(r.address));
+    await postBi("/email/sent", {
+      mode: settings.create_from_sent, recipients: named, subject: message.subject ?? null, body: message.body?.content ?? null,
+      at: new Date().toISOString(), message_id: message.id ?? null, staff_user_id: userId, staff_name: who.rows[0]?.name ?? null,
+    });
+  } catch (err) {
+    console.warn("[sent-items] BI email log failed", { message: err instanceof Error ? err.message : String(err) });
+  }
 }

@@ -201,7 +201,16 @@ export async function enrichFromInboundMessage(pool: Pool, userId: string, resou
     if (!address) return;
     const { enrichFromSignature } = await import("../crm/emailContacts.js");
     const { neverLogMatcher } = await import("../../neverLog/neverLog.js");
-    await enrichFromSignature(pool, { address, name: msg?.from?.emailAddress?.name ?? null }, String(msg?.body?.content ?? ""), await neverLogMatcher(pool as any));
+    const never = await neverLogMatcher(pool as any);
+    const name = msg?.from?.emailAddress?.name ?? null;
+    const body = String(msg?.body?.content ?? "");
+    await enrichFromSignature(pool, { address, name }, body, never);
+    // BF_SERVER_BI_EMAIL_CONTACTS_v1 - BI contacts (in BI-Server) get the same blank-field fill.
+    const { getEmailContactSettings } = await import("../crm/emailContacts.js");
+    if (!never(address.toLowerCase()) && (await getEmailContactSettings(pool)).enrich_from_signatures) {
+      const { postBi } = await import("../../engagement/notify.js");
+      void postBi("/email/signature", { address, name, body: body.slice(0, 200_000) });
+    }
   } catch (err) {
     console.warn("[email-contacts] signature enrichment skipped", { message: err instanceof Error ? err.message : String(err) });
   }
