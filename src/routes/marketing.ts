@@ -6,6 +6,7 @@ import { safeHandler } from "../middleware/safeHandler.js";
 import { respondOk } from "../utils/respondOk.js";
 import { pool } from "../db.js";
 import { resolveSiloFromRequest } from "../middleware/silo.js";
+import { brokenLinksMessage, findBrokenLinks } from "../marketing/linkCheck.js"; // BF_SERVER_CAMPAIGN_LINK_CHECK_v1
 import { createLandingPage, createLandingPageFromHtml, updateLandingPageHtml, slugFromLandingUrl, landingUrlForSlug, withViewInBrowser } from "../services/landingPage.service.js"; // BF_SERVER_BLOCK_v780_PUBLIC_LANDING
 import { sendgridConfigured, sendOne, mergeFields } from "../services/sendgridService.js";
 import { smsMarketingConfigured, sendMarketingSms, renderMarketingSms, smsSegments, smsSegmentPrice, SHORT_LINK_SAMPLE } from "../services/marketingSms.js";
@@ -850,8 +851,17 @@ router.post("/email/send", safeHandler(async (req: any, res: any) => {
     const vars = await testSendVars(silo, String(b.test), "email"); // BF_SERVER_TEST_SEND_REAL_CONTACT_v26
     const r = await sendOne({ to: b.test, subject: mergeFields(subject, vars), html: mergeFields(html, vars) });
     if (!r.ok) console.error("sendgrid_test_failed", { to: b.test, status: r.status, error: r.error });
-    respondOk(res, { test: true, ...r });
+    const linkProblems = await findBrokenLinks(html); // BF_SERVER_CAMPAIGN_LINK_CHECK_v1 - warn on a test
+    respondOk(res, { test: true, ...r, brokenLinks: linkProblems, ...(linkProblems.length ? { warning: brokenLinksMessage(linkProblems) } : {}) });
     return;
+  }
+  // BF_SERVER_CAMPAIGN_LINK_CHECK_v1 - every link must load before a campaign is queued.
+  {
+    const linkProblems = await findBrokenLinks(html);
+    if (linkProblems.length) {
+      res.status(400).json({ error: "broken_links", message: brokenLinksMessage(linkProblems), brokenLinks: linkProblems });
+      return;
+    }
   }
   const tag = b.tag ? String(b.tag) : null;
   const templateId = b.templateId ? String(b.templateId) : null; // BF_SERVER_TEMPLATE_ANALYTICS_v1
@@ -1040,8 +1050,16 @@ router.post("/sms/send", safeHandler(async (req: any, res: any) => {
       link: b.linkUrl ? String(b.linkUrl) : null,
     });
     const r = await sendMarketingSms(b.test, text);
-    respondOk(res, { test: true, preview: text, ...r });
+    const linkProblems = await findBrokenLinks(`${body} ${b.linkUrl ?? ""}`); // BF_SERVER_CAMPAIGN_LINK_CHECK_v1
+    respondOk(res, { test: true, preview: text, ...r, brokenLinks: linkProblems, ...(linkProblems.length ? { warning: brokenLinksMessage(linkProblems) } : {}) });
     return;
+  }
+  {
+    const linkProblems = await findBrokenLinks(`${body} ${b.linkUrl ?? ""}`); // BF_SERVER_CAMPAIGN_LINK_CHECK_v1
+    if (linkProblems.length) {
+      res.status(400).json({ error: "broken_links", message: brokenLinksMessage(linkProblems), brokenLinks: linkProblems });
+      return;
+    }
   }
   const tag = b.tag ? String(b.tag) : null;
   const templateId = b.templateId ? String(b.templateId) : null; // BF_SERVER_TEMPLATE_ANALYTICS_v1
@@ -1247,8 +1265,13 @@ router.post("/email/send-template", safeHandler(async (req: any, res: any) => {
   if (b.test && typeof b.test === "string") {
     const vars = await testSendVars(silo, String(b.test), "email"); // BF_SERVER_TEST_SEND_REAL_CONTACT_v26
     const r = await sendOne({ to: b.test, subject: mergeFields(subject, vars), html: mergeFields(html, vars) });
-    respondOk(res, { test: true, ...r });
+    const linkProblems = await findBrokenLinks(html); // BF_SERVER_CAMPAIGN_LINK_CHECK_v1 - warn on a test
+    respondOk(res, { test: true, ...r, brokenLinks: linkProblems, ...(linkProblems.length ? { warning: brokenLinksMessage(linkProblems) } : {}) });
     return;
+  }
+  { // BF_SERVER_CAMPAIGN_LINK_CHECK_v1 - every link must load before a campaign is queued.
+    const linkProblems = await findBrokenLinks(html);
+    if (linkProblems.length) { res.status(400).json({ error: "broken_links", message: brokenLinksMessage(linkProblems), brokenLinks: linkProblems }); return; }
   }
   const tag = b.tag ? String(b.tag) : null;
   const templateId = b.templateId ? String(b.templateId) : null; // BF_SERVER_TEMPLATE_ANALYTICS_SENDTPL_v1
