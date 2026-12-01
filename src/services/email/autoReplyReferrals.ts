@@ -39,7 +39,8 @@ const sameCompany = (a: string, b: string) => {
 /** A person's name written just before their address ("contact Tyler Wright at tyler@..." / "Emily Schroeder (emily@...)"). */
 function nameBefore(text: string, at: number): string | null {
   const before = text.slice(Math.max(0, at - 80), at).replace(/\s+/g, " ");
-  const m = /([A-Z][a-zA-Z'’-]+(?: [A-Z]\.)?(?: [A-Z][a-zA-Z'’-]+){1,2})\s*(?:at|@|:|-|–|\(|<)?\s*$/.exec(before);
+  // BF_SERVER_AUTO_REPLY_NAME_DASH_v1 - "contact: Atiya Ward —award@..." (em dash, comma) names the person too.
+  const m = /([A-Z][a-zA-Z'’-]+(?: [A-Z]\.)?(?: [A-Z][a-zA-Z'’-]+){1,2})\s*(?:at|@|:|,|-|–|—|\(|<)?\s*$/.exec(before);
   if (!m) return null;
   const name = m[1]!.trim();
   return /^(Please|Contact|For|Thank|Email|Office|Mobile|Phone|New|Minnesota|North|South|Dakota)\b/.test(name) ? null : name;
