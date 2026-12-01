@@ -143,6 +143,8 @@ export async function handleGraphNotifications(pool: Pool, values: GraphNotifica
         if (message) await logSentMessage(pool, sub.user_id, message);
         continue;
       }
+      // BF_SERVER_EMAIL_CONTACTS_v1 - a contact who emails in fills blank fields from their signature. Background.
+      void enrichFromInboundMessage(pool, sub.user_id, sub.resource, n.resourceData?.id ?? null);
       // BF_SERVER_SHARED_MAILBOX_NOTIFY_v81
       // The shared mailboxes (submissions@, accounting@, info@) have their Graph
       // subscriptions registered under the seeded admin accounts, which are not
@@ -175,6 +177,33 @@ export async function handleGraphNotifications(pool: Pool, values: GraphNotifica
     } catch {
       /* best-effort */
     }
+  }
+}
+
+// BF_SERVER_EMAIL_CONTACTS_v1 - read the new message's sender and body and fill the sender's blank contact fields from
+// their email signature. A shared mailbox's subscription is "users/<mailbox>/mailFolders('inbox')/messages", so the
+// message is read from that mailbox; a person's is read from /me.
+export function messagePathFor(resource: string | null | undefined, messageId: string): string {
+  const m = /^\/?(users\/[^/]+)\//i.exec(String(resource ?? ""));
+  return `/${m ? m[1] : "me"}/messages/${encodeURIComponent(messageId)}?$select=from,body`;
+}
+
+export async function enrichFromInboundMessage(pool: Pool, userId: string, resource: string | null | undefined, messageId: string | null): Promise<void> {
+  if (!messageId) return;
+  try {
+    const graph = await getGraphForUser(pool, userId);
+    if (!graph) return;
+    const r = await graph.fetch(messagePathFor(resource, messageId));
+    if (!r.ok) return;
+    const text = await r.text();
+    const msg = text ? JSON.parse(text) : null;
+    const address = String(msg?.from?.emailAddress?.address ?? "");
+    if (!address) return;
+    const { enrichFromSignature } = await import("../crm/emailContacts.js");
+    const { neverLogMatcher } = await import("../../neverLog/neverLog.js");
+    await enrichFromSignature(pool, { address, name: msg?.from?.emailAddress?.name ?? null }, String(msg?.body?.content ?? ""), await neverLogMatcher(pool as any));
+  } catch (err) {
+    console.warn("[email-contacts] signature enrichment skipped", { message: err instanceof Error ? err.message : String(err) });
   }
 }
 

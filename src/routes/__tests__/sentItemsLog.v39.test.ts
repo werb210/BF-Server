@@ -67,10 +67,12 @@ describe("only real, external contacts are logged", () => {
       ccRecipients: [{ emailAddress: { address: "A@X.com" } }],
     })).toEqual(["a@x.com"]);
   });
-  it("does not invent a contact when the recipient is unknown", async () => {
+  // BF_SERVER_EMAIL_CONTACTS_v1 - unknown recipients become contacts unless Settings > Contacts from email is Off.
+  it("does not invent a contact when the recipient is unknown and creating contacts is off", async () => {
     const statements: string[] = [];
     const pool = { query: async (sql: string) => {
       statements.push(sql);
+      if (sql.includes("FROM boreal_settings")) return { rows: [{ value: { create_from_sent: "off" } }], rowCount: 1 };
       if (sql.includes("FROM users")) return { rows: [{ silo: "BF" }], rowCount: 1 };
       return { rows: [], rowCount: 0 };
     } } as any;
@@ -84,7 +86,7 @@ describe("only real, external contacts are logged", () => {
       if (sql.includes("FROM users")) return { rows: [{ silo: "BF" }], rowCount: 1 };
       if (sql.includes("FROM contacts")) return { rows: [{ id: "contact-1" }], rowCount: 1 };
       if (sql.includes("FROM never_log_entries")) return { rows: [], rowCount: 0 }; // v869: nothing on the never-log list
-      inserts.push(params);
+      if (sql.includes("INSERT INTO crm_email_log")) inserts.push(params);
       return { rows: [], rowCount: 1 };
     } } as any;
     expect(await logSentMessage(pool, "user-1", appleMail)).toBe(1);

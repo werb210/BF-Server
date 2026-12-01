@@ -6,9 +6,9 @@
 // happens. A Graph subscription on Sent Items closes that.
 //
 // Two deliberate limits:
-//   - Only existing contacts are matched. The portal send path auto-creates a
-//     lead for an unknown recipient; doing that here would mine every personal
-//     email out of a staff mailbox and turn it into a CRM record.
+//   - BF_SERVER_EMAIL_CONTACTS_v1 (Todd 2026-12-01): unknown recipients are now
+//     created as contacts too, governed by a setting whose default skips free
+//     mail (gmail, outlook...) so personal email stays out of the CRM.
 //   - Portal-sent mail is skipped via a header stamped at send time, so the
 //     same message is never logged twice by two different paths.
 import type { Pool } from "pg";
@@ -23,8 +23,8 @@ export type SentMessage = {
   subject?: string;
   body?: { content?: string };
   from?: { emailAddress?: { address?: string } };
-  toRecipients?: { emailAddress?: { address?: string } }[];
-  ccRecipients?: { emailAddress?: { address?: string } }[];
+  toRecipients?: { emailAddress?: { address?: string; name?: string } }[];
+  ccRecipients?: { emailAddress?: { address?: string; name?: string } }[];
   internetMessageHeaders?: GraphHeader[];
 };
 
@@ -59,6 +59,17 @@ export async function logSentMessage(pool: Pool, userId: string, message: SentMe
     [userId],
   );
   const silo = owner.rows[0]?.silo || "BF";
+  // BF_SERVER_EMAIL_CONTACTS_v1 - someone not in the CRM yet becomes a contact first (Settings: New contacts from
+  // logged email), so the email below is logged to them. The never-log list and the setting decide who.
+  try {
+    const { createContactsFromSent } = await import("../crm/emailContacts.js");
+    const named = [...(message.toRecipients ?? []), ...(message.ccRecipients ?? [])]
+      .map((e) => ({ address: String(e?.emailAddress?.address ?? "").trim().toLowerCase(), name: e?.emailAddress?.name ?? null }))
+      .filter((r) => recipients.includes(r.address));
+    await createContactsFromSent(pool, userId, silo, named, never);
+  } catch (err) {
+    console.warn("[sent-items] creating contacts from sent mail failed; logging to existing contacts only", { message: err instanceof Error ? err.message : String(err) });
+  }
   // BF_SERVER_v850_KS_CRM - Keystone (KS) contacts are matched too; each row is logged in the contact's own silo.
   const matched = await pool.query<{ id: string; silo?: string | null }>(
     `SELECT id, silo FROM contacts
