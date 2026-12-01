@@ -5,7 +5,7 @@ import { signServiceToken } from "../auth/serviceTokens.js";
 import { biServerBaseUrl } from "../services/biOutreach.js";
 import { reachedContactsByEmail, recordEvent, recordReply } from "./engagement.js";
 
-async function postBi(path: string, body: Record<string, unknown>): Promise<any> {
+export async function postBi(path: string, body: Record<string, unknown>): Promise<any> {
   try {
     const r = await fetch(`${biServerBaseUrl()}/api/v1/bi/internal${path}`, {
       method: "POST",

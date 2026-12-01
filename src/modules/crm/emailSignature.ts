@@ -48,6 +48,15 @@ const FAX_LABEL = /\b(f|fax)\b\s*[:.]?\s*$/i;
 const URL_RE = /\b((?:https?:\/\/)?(?:www\.)[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[^\s]*)?|https?:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[^\s]*)?)/i;
 const COMPANY_HINT = /\b(inc|ltd|llc|llp|corp|corporation|limited|bank|capital|financial|finance|funding|leasing|lending|credit union|group|partners|holdings|ventures|advisors|solutions|insurance|trust|co\.)\b/i;
 const TITLE_HINT = /\b(president|ceo|cfo|coo|cto|owner|founder|director|manager|officer|vp|vice president|partner|principal|advisor|adviser|analyst|associate|specialist|underwriter|broker|consultant|controller|accountant|lender|coordinator|administrator|executive|head|lead|chief|svp|evp|avp|representative|agent)\b/i;
+const CORP_SUFFIX = /\b(inc|ltd|llc|llp|corp|corporation|limited|co\.)(\.|\b)/i;
+/** "VP Commercial Lending" is a title although "lending" is also a company word: the title word comes first and there
+ *  is no corporate suffix. "Northbank Capital" and "ABC Lending Inc." are companies. */
+export function looksLikeTitle(p: string): boolean {
+  const t = TITLE_HINT.exec(p);
+  if (!t) return false;
+  const c = COMPANY_HINT.exec(p);
+  return !c || (t.index < c.index && !CORP_SUFFIX.test(p));
+}
 const NOISE = /(confidential|privileged|disclaimer|unsubscribe|this e-?mail|intended recipient|please consider the environment|linkedin|twitter|facebook|instagram|@)/i;
 
 /** The message the sender just wrote: everything above the quoted thread. */
@@ -128,7 +137,7 @@ export function parseSignature(htmlOrText: string, senderName: string): Signatur
     for (const l of under) {
       const parts = l.split(/\s[|,–—-]\s/).map((p) => p.trim()).filter(Boolean);
       for (const p of parts) {
-        if (!sig.title && TITLE_HINT.test(p) && !COMPANY_HINT.test(p)) sig.title = p;
+        if (!sig.title && looksLikeTitle(p)) sig.title = p;
         else if (!sig.company && COMPANY_HINT.test(p)) sig.company = p;
       }
     }
