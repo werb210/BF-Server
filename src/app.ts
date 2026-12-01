@@ -20,6 +20,14 @@ export function createApp() {
   const app = express();
   app.set("trust proxy", 1); // BF_SERVER_RATELIMIT_TRUSTPROXY_v1 - Azure runs one proxy hop; lets express-rate-limit read the real client IP
   app.use(stripForwardedPort); // BF_SERVER_v885_IP_NO_PORT - req.ip without Azure's ":port"
+  // BF_SERVER_APEX_REDIRECT_v1 (Todd 2026-12-01) - boreal.financial (no www) points here: GoDaddy's forwarding sent
+  // only the home page on and returned "Not Found" for every deep link in our emails. Every path and query string
+  // goes to the same page on www.boreal.financial.
+  app.use((req, res, next) => {
+    const host = String(req.headers["x-forwarded-host"] ?? req.headers.host ?? "").split(":")[0]!.toLowerCase();
+    if (host === "boreal.financial") return res.redirect(301, `https://www.boreal.financial${req.originalUrl || "/"}`);
+    next();
+  });
   /**
    * CORS configuration
    *
