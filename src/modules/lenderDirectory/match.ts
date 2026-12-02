@@ -71,6 +71,26 @@ function coversRegion(lendsIn: string[], region: string, country: string | null)
   return "no";
 }
 
+// BF_SERVER_LENDER_DIRECTORY_FIT_v1 (Todd 2026-12-02: "why am I looking at Canadian lenders who don't lend in the US and
+// equipment finance companies?") - a product only counts for a country it lends in (its own lends_in first, then the
+// lender's; with neither, its currency), brokers are not lenders, and an equipment lessor's "term loan" ranks last.
+function coversCountry(lendsIn: string[], country: "US" | "CA"): boolean | null {
+  if (!lendsIn.length) return null;
+  if (lendsIn.includes("NATIONAL_BOTH") || lendsIn.includes("NATIONAL_" + country)) return true;
+  return lendsIn.some((r) => regionCountry(r) === country);
+}
+function productInCountry(p: DirectoryProduct, lender: DirectoryLender, country: "US" | "CA"): boolean {
+  const own = coversCountry(p.lends_in, country);
+  if (own !== null) return own;
+  const currency = String(p.currency ?? "").toUpperCase();
+  if (currency === "CAD" && country === "US") return false;
+  if (currency === "USD" && country === "CA") return false;
+  return coversCountry(lender.lends_in, country) ?? (lender.country ? lender.country === country : true);
+}
+const NOT_LENDERS = new Set(["broker", "other", "non_lender"]);
+const EQUIPMENT_TYPES = new Set(["leasing_company", "equipment_finance", "captive_finance", "factor"]);
+const CASH_FLOW_PRODUCTS = new Set(["TERM_LOAN", "LINE_OF_CREDIT"]);
+
 /** One lender against one query: the products that fit and the reasons, or null when the lender is ruled out. */
 export function evaluate(lender: DirectoryLender, query: DirectoryQuery, outcomes?: Outcomes | null): Match | null {
   const reasons: Reason[] = [];
@@ -79,6 +99,7 @@ export function evaluate(lender: DirectoryLender, query: DirectoryQuery, outcome
   if (query.inBf && !lender.bf_portal_lender_id) return null;
   if (query.occ?.length && !query.occ.includes(String(lender.occ_1194_eligible ?? ""))) return null;
   if (query.types?.length && !query.types.includes(String(lender.type ?? ""))) return null;
+  if (!query.types?.length && NOT_LENDERS.has(String(lender.type ?? ""))) return null;
 
   // Broker deals.
   const broker = String(lender.accepts_broker_deals ?? "unknown") || "unknown";
@@ -94,14 +115,24 @@ export function evaluate(lender: DirectoryLender, query: DirectoryQuery, outcome
   const country = query.country ?? (region ? regionCountry(region) : null);
   const lendsNationalBoth = lender.lends_in.includes("NATIONAL_BOTH");
   if (country && lender.country && lender.country !== country && !lendsNationalBoth) return null;
+  if (country && !lender.products.length && coversCountry(lender.lends_in, country) === false) return null;
 
   // Products: the lender's rows that are wanted (all of them when no product was asked for).
   let products = lender.products;
   if (query.products?.length) {
     products = products.filter((p) => query.products!.includes(p.product));
     if (!products.length) return null;
+  }
+  if (country && lender.products.length) {
+    products = products.filter((p) => productInCountry(p, lender, country));
+    if (!products.length) return null;
+  }
+  if (query.products?.length) {
     reasons.push({ label: "Offers " + [...new Set(products.map((p) => p.product.replace(/_/g, " ").toLowerCase()))].join(", "), status: "pass" });
     score += 10;
+    if (EQUIPMENT_TYPES.has(String(lender.type ?? "")) && query.products.every((p) => CASH_FLOW_PRODUCTS.has(p))) {
+      score -= 25; reasons.push({ label: lender.type === "factor" ? "Mainly a factoring company" : "Mainly an equipment lender", status: "unknown" });
+    }
   }
 
   // Region: a product row's own lends_in wins over the lender's.
