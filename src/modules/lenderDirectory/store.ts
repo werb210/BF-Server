@@ -34,7 +34,7 @@ export async function loadDirectory(db: Q, force = false): Promise<{ lenders: Di
     db.query(`SELECT lender_id, company, country, type, hq_state, website, lends_in, accepts_broker_deals, broker_submission,
                      broker_submission_contact, broker_comp_published, main_contact_name, main_contact_title, main_contact_email,
                      main_contact_phone, application_url, sba_7a_count_12m, sba_504_count_12m, business_lending_musd::float8 AS business_lending_musd,
-                     total_assets_musd::float8 AS total_assets_musd, research_basis, bf_portal_lender_id, last_verified::text AS last_verified, notes
+                     total_assets_musd::float8 AS total_assets_musd, research_basis, bf_portal_lender_id, last_verified::text AS last_verified, notes, occ_1194_eligible
                 FROM lender_directory`),
     db.query(`SELECT lender_id, product, min_amount::float8 AS min_amount, max_amount::float8 AS max_amount, currency, lends_in,
                      min_credit_score, min_time_in_business_months, min_annual_revenue::float8 AS min_annual_revenue, industries_excluded,
@@ -65,7 +65,10 @@ export async function loadDirectory(db: Q, force = false): Promise<{ lenders: Di
 export const LENDER_COLS = ["company", "country", "type", "hq_state", "website", "fdic_cert", "ncua_charter", "regulator_id", "total_assets_musd",
   "business_lending_musd", "sba_7a_count_12m", "sba_504_count_12m", "lends_in", "accepts_broker_deals", "broker_acceptance_source",
   "broker_submission", "broker_submission_contact", "broker_comp_published", "main_contact_name", "main_contact_title", "main_contact_email",
-  "main_contact_phone", "application_url", "last_verified", "source_urls", "notes", "crm_silos", "bf_portal_lender_id", "research_basis"] as const;
+  "main_contact_phone", "application_url", "last_verified", "source_urls", "notes", "crm_silos", "bf_portal_lender_id", "research_basis", "occ_1194_eligible"] as const;
+
+// BF_SERVER_LENDER_DIRECTORY_PGI_v1 - OCC Interpretive Letter 1194 eligibility to sell PGI.
+const OCC = new Set(["yes", "maybe", "state_licence"]);
 
 export function cleanLender(r: Record<string, unknown>): Record<string, unknown> | null {
   const id = text(r.lender_id, 120);
@@ -89,6 +92,7 @@ export function cleanLender(r: Record<string, unknown>): Record<string, unknown>
     application_url: text(r.application_url, 500), last_verified: date(r.last_verified), source_urls: text(r.source_urls, 4000),
     notes: text(r.notes, 4000), crm_silos: text(r.crm_silos, 60), bf_portal_lender_id: text(r.bf_portal_lender_id, 120),
     research_basis: text(r.research_basis, 60),
+    occ_1194_eligible: OCC.has(String(r.occ_1194_eligible ?? "").trim().toLowerCase()) ? String(r.occ_1194_eligible).trim().toLowerCase() : null,
   };
 }
 

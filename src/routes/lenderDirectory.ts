@@ -51,6 +51,7 @@ export function queryFromParams(p: Record<string, unknown>): DirectoryQuery {
     amount: numOrNull(p.amount), creditScore: numOrNull(p.credit), timeInBusinessMonths: numOrNull(p.tib), annualRevenue: numOrNull(p.revenue),
     industry: String(p.industry ?? "").trim() || null,
     inBf: String(p.in_bf ?? "") === "1",
+    occ: list(p.occ),
   };
 }
 
@@ -62,7 +63,7 @@ router.get("/search", ...staff, safeHandler(async (req: any, res: any) => {
   const all = search(lenders, query, outcomes);
   if (String(req.query?.format ?? "") === "csv") {
     const head = ["company", "type", "country", "hq_state", "lends_in", "accepts_broker_deals", "products", "min_amount", "max_amount",
-      "website", "contact_name", "contact_title", "contact_email", "contact_phone", "broker_submission", "broker_submission_contact", "score", "lender_id"];
+      "website", "contact_name", "contact_title", "contact_email", "contact_phone", "broker_submission", "broker_submission_contact", "occ_1194_eligible", "score", "lender_id"];
     const lines = [head.join(",")];
     for (const m of all) {
       const l = m.lender;
@@ -70,7 +71,7 @@ router.get("/search", ...staff, safeHandler(async (req: any, res: any) => {
       const maxs = m.products.map((p) => p.max_amount).filter((x): x is number => x != null);
       lines.push([l.company, l.type, l.country, l.hq_state, l.lends_in, l.accepts_broker_deals, m.products.map((p) => p.product).join(" "),
         mins.length ? Math.min(...mins) : "", maxs.length ? Math.max(...maxs) : "", l.website, l.main_contact_name, l.main_contact_title,
-        l.main_contact_email, l.main_contact_phone, l.broker_submission, l.broker_submission_contact, m.score, l.lender_id].map(csvCell).join(","));
+        l.main_contact_email, l.main_contact_phone, l.broker_submission, l.broker_submission_contact, l.occ_1194_eligible, m.score, l.lender_id].map(csvCell).join(","));
     }
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="lenders-${new Date().toISOString().slice(0, 10)}.csv"`);
@@ -88,16 +89,17 @@ router.get("/search", ...staff, safeHandler(async (req: any, res: any) => {
 
 router.get("/facets", ...staff, safeHandler(async (_req: any, res: any) => {
   const { lenders } = await loadDirectory(pool);
-  const types: Record<string, number> = {}; const products: Record<string, number> = {}; const countries: Record<string, number> = {}; const broker: Record<string, number> = {};
+  const types: Record<string, number> = {}; const products: Record<string, number> = {}; const countries: Record<string, number> = {}; const broker: Record<string, number> = {}; const occ: Record<string, number> = {};
   for (const l of lenders) {
     types[l.type ?? "unknown"] = (types[l.type ?? "unknown"] ?? 0) + 1;
     countries[l.country ?? "unknown"] = (countries[l.country ?? "unknown"] ?? 0) + 1;
     broker[l.accepts_broker_deals ?? "unknown"] = (broker[l.accepts_broker_deals ?? "unknown"] ?? 0) + 1;
+    if (l.occ_1194_eligible) occ[l.occ_1194_eligible] = (occ[l.occ_1194_eligible] ?? 0) + 1;
     for (const p of new Set(l.products.map((x) => x.product))) products[p] = (products[p] ?? 0) + 1;
   }
   const last = await pool.query(`SELECT file_name, lenders, products, created_at FROM lender_directory_imports ORDER BY created_at DESC LIMIT 1`);
   const pending = await pool.query(`SELECT count(*)::int AS n FROM lender_directory_changes WHERE status = 'pending'`);
-  res.json({ total: lenders.length, types, products, countries, broker, last_import: last.rows[0] ?? null, pending_changes: pending.rows[0]?.n ?? 0 });
+  res.json({ total: lenders.length, types, products, countries, broker, occ, last_import: last.rows[0] ?? null, pending_changes: pending.rows[0]?.n ?? 0 });
 }));
 
 function secret(): string { return String(process.env.LENDER_DIRECTORY_LINK_SECRET || process.env.JWT_SECRET || ""); }

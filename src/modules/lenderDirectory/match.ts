@@ -16,7 +16,7 @@ export type DirectoryLender = {
   main_contact_email: string | null; main_contact_phone: string | null; application_url: string | null;
   sba_7a_count_12m: number | null; sba_504_count_12m: number | null; business_lending_musd: number | null;
   total_assets_musd: number | null; research_basis: string | null; bf_portal_lender_id: string | null; last_verified: string | null;
-  notes: string | null; products: DirectoryProduct[];
+  notes: string | null; occ_1194_eligible?: string | null; products: DirectoryProduct[];
 };
 export type Outcomes = { funded: number; declined: number; submitted: number; declinedProducts: string[]; fundedMax: number | null };
 
@@ -33,6 +33,7 @@ export type DirectoryQuery = {
   annualRevenue?: number | null;
   industry?: string | null;
   inBf?: boolean;                  // only lenders already in Boreal's own lender list
+  occ?: string[];                  // OCC IL 1194 PGI eligibility values to keep (yes / maybe / state_licence)
 };
 
 export type Reason = { label: string; status: "pass" | "unknown" | "fail" };
@@ -76,6 +77,7 @@ export function evaluate(lender: DirectoryLender, query: DirectoryQuery, outcome
   let score = 0;
   if (query.q && !words(lender.company).includes(words(query.q).trim())) return null;
   if (query.inBf && !lender.bf_portal_lender_id) return null;
+  if (query.occ?.length && !query.occ.includes(String(lender.occ_1194_eligible ?? ""))) return null;
   if (query.types?.length && !query.types.includes(String(lender.type ?? ""))) return null;
 
   // Broker deals.

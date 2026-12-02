@@ -27,7 +27,7 @@ describe("lender directory", () => {
     const r = await request(await app()).post("/api/lender-directory/import").set("Authorization", bearer("Admin")).send({
       final: true, file_name: `test-${tag}.xlsx`,
       lenders: [
-        { lender_id: L1, company: `Big Sky Bank ${tag}`, country: "US", type: "bank", hq_state: "MT", lends_in: "MT, WY", accepts_broker_deals: "referral_only", sba_7a_count_12m: 12 },
+        { lender_id: L1, company: `Big Sky Bank ${tag}`, country: "US", type: "bank", hq_state: "MT", lends_in: "MT, WY", accepts_broker_deals: "referral_only", sba_7a_count_12m: 12, occ_1194_eligible: "Yes" },
         { lender_id: L2, company: `Prairie Equipment ${tag}`, country: "CA", type: "leasing_company", lends_in: "NATIONAL_CA", accepts_broker_deals: "yes", broker_submission: "email", broker_submission_contact: "deals@example.com" },
         { lender_id: L3, company: `No Broker Credit Union ${tag}`, country: "US", type: "credit_union", lends_in: "Montana", accepts_broker_deals: "no" },
         { lender_id: "", company: "no id" },
@@ -64,6 +64,9 @@ describe("lender directory", () => {
     const sba = await request(a).get(`/api/lender-directory/search?product=SBA_GOVERNMENT&q=${tag}`).set("Authorization", bearer("Staff"));
     expect(sba.body.rows.map((r: any) => r.lender_id)).toEqual([L1]);
     expect(sba.body.rows[0].reasons.map((x: any) => x.label)).toContain("SBA loans in the last 12 months: 12");
+    // BF_SERVER_LENDER_DIRECTORY_PGI_v1 - "which lenders can offer PGI under OCC IL 1194".
+    const pgi = await request(a).get(`/api/lender-directory/search?occ=yes&q=${tag}&broker=yes,referral_only,unknown,no`).set("Authorization", bearer("Staff"));
+    expect(pgi.body.rows.map((r: any) => [r.lender_id, r.occ_1194_eligible])).toEqual([[L1, "yes"]]);
   });
 
   it("matches a deal on product, province, amount and credit, and explains why", async () => {

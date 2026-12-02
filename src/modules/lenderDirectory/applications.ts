@@ -39,7 +39,7 @@ export function matchRow(m: Match) {
     lender_id: l.lender_id, company: l.company, type: l.type, country: l.country, hq_state: l.hq_state, website: l.website,
     accepts_broker_deals: l.accepts_broker_deals, broker_submission: l.broker_submission, broker_submission_contact: l.broker_submission_contact,
     contact: { name: l.main_contact_name, title: l.main_contact_title, email: l.main_contact_email, phone: l.main_contact_phone },
-    application_url: l.application_url, bf_portal_lender_id: l.bf_portal_lender_id, lends_in: l.lends_in,
+    application_url: l.application_url, bf_portal_lender_id: l.bf_portal_lender_id, lends_in: l.lends_in, occ_1194_eligible: l.occ_1194_eligible ?? null,
     products: m.products.map((p) => ({ product: p.product, min_amount: p.min_amount, max_amount: p.max_amount, currency: p.currency,
       min_credit_score: p.min_credit_score, min_time_in_business_months: p.min_time_in_business_months, min_annual_revenue: p.min_annual_revenue,
       rate_from: p.rate_from, rate_to: p.rate_to, rate_type: p.rate_type, time_to_fund_days: p.time_to_fund_days })),
