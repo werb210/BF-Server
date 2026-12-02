@@ -28,6 +28,7 @@ import portalErrorsRoutes from "./portalErrors.js";
 import communicationsRoutes from "./communications.js";
 import companiesRoutes from "./companies.js";
 import crmRoutes from "./crm.js";
+import lenderDirectoryRoutes from "./lenderDirectory.js"; // BF_SERVER_LENDER_DIRECTORY_v1
 import crmFlowRoutes from "../flows/flowRoutes.js"; // BF_SERVER_CRM_FLOWS_v1
 import crmEngagementRoutes from "../engagement/engagementRoutes.js"; // BF_SERVER_ENGAGEMENT_v1
 import crmViewRoutes from "../crmViews/viewRoutes.js"; // BF_SERVER_CRM_SAVED_VIEWS_v1
@@ -316,6 +317,7 @@ export const API_ROUTE_MOUNTS: ApiRouteMount[] = [
   { path: "/internal/processing", router: internalProcessingRoutes },
   { path: "/calendar", router: calendarRoutes },
   { path: "/calls", router: callsRoutes },
+  { path: "/lender-directory", router: lenderDirectoryRoutes }, // BF_SERVER_LENDER_DIRECTORY_v1 - staff routes check auth themselves; /public/:token is open
   { path: "/lender", router: lenderSelfRoutes }, // BF_SERVER_LENDER_SELF_v1
   { path: "/referrer", router: referrerSelfRoutes }, // BF_SERVER_REFERRER_SELF_v1
   { path: "/broker", router: brokerSelfRoutes }, // BF_SERVER_BROKER_PORTAL_v717
@@ -715,6 +717,8 @@ export const ROUTES: ApiRoute[] = [
   { method: "POST", path: "/api/webhooks/signnow", roles: [] },
   { method: "POST", path: "/api/email/send", roles: [ROLES.ADMIN, ROLES.STAFF] },
   { method: "GET", path: "/api/client/continuation/:token", roles: [] },
+  { method: "GET", path: "/api/lender-directory/public/:token", roles: [] }, // BF_SERVER_LENDER_DIRECTORY_v1
+  { method: "POST", path: "/api/lender-directory/public/:token", roles: [] }, // BF_SERVER_LENDER_DIRECTORY_v1
 ];
 
 export function registerApiRouteMounts(app: Router): void {
