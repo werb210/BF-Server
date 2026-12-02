@@ -683,6 +683,13 @@ router.post("/contacts", requireCrmWrite, safeHandler(async (req: any, res: any)
 }));
 
 
+// BF_SERVER_IMPORT_REFERRAL_PARTNER_v1 - "MICHAEL KISER" -> "Michael Kiser" so emails don't say "Hi MICHAEL".
+// Only all-capital names change; "McDonald" or "de la Cruz" typed properly are left alone.
+export function fixCaps(name: string): string {
+  if (!name || name !== name.toUpperCase() || !/[A-Z]{2}/.test(name)) return name;
+  return name.toLowerCase().replace(/(^|[\s'\-.])([a-z])/g, (_m, a: string, b: string) => a + b.toUpperCase());
+}
+
 // BF_SERVER_v971_IMPORT_LIST_FIELDS - shared by the contact and company imports.
 export function importList(v: unknown): string[] {
   const parts = Array.isArray(v) ? v.map((x) => String(x ?? "")) : String(v ?? "").split(/[;|]/);
@@ -716,6 +723,18 @@ router.post("/contacts/import", requireCrmWrite, safeHandler(async (req: any, re
   // A row's column wins; an existing contact keeps its setting unless the file or the row says otherwise; a contact
   // who unsubscribed is never made a marketing contact again by an import.
   const fileMarketing = req.body?.marketingContacts === true;
+  // BF_SERVER_IMPORT_REFERRAL_PARTNER_v1 (Todd 2026-12-02, SLF contractor list) - an import can (a) tag every row
+  // (fileTags), and (b) credit every row to a referral partner (referrerId, Admin only): each contact gets the
+  // partner as its referrer and its own referral code, so an application from any campaign link is credited.
+  const fileTags = importList(req.body?.fileTags);
+  let referrerId: string | null = null;
+  if (req.body?.referrerId) {
+    if (String(req.user?.role ?? "") !== "Admin") return res.status(403).json({ error: { field: "referrerId", message: "Only an Admin can credit an import to a referral partner." } });
+    const ref = await pool.query(`SELECT id::text AS id FROM users WHERE id::text = $1 AND role = 'Referrer' LIMIT 1`, [String(req.body.referrerId)]);
+    if (!ref.rows[0]) return res.status(400).json({ error: { field: "referrerId", message: "That referral partner was not found." } });
+    referrerId = ref.rows[0].id;
+  }
+  const referredIds: string[] = [];
   const rowMarketing = (r: any): boolean | null => {
     const v = r?.marketing_contact;
     if (typeof v === "boolean") return v;
@@ -782,9 +801,9 @@ router.post("/contacts/import", requireCrmWrite, safeHandler(async (req: any, re
     for (const raw of rows) {
       const r = raw ?? {};
       const email = String(r.email ?? "").trim();
-      let fname = String(r.first_name ?? "").trim();
-      let lname = String(r.last_name ?? "").trim();
-      const full = String(r.name ?? "").trim();
+      let fname = fixCaps(String(r.first_name ?? "").trim());
+      let lname = fixCaps(String(r.last_name ?? "").trim());
+      const full = fixCaps(String(r.name ?? "").trim());
       if ((!fname || !lname) && full) {
         const parts = full.split(/\s+/).filter(Boolean);
         if (!fname) fname = parts[0] ?? "";
@@ -801,7 +820,7 @@ router.post("/contacts/import", requireCrmWrite, safeHandler(async (req: any, re
 
       // BF_SERVER_v971_IMPORT_LIST_FIELDS - list imports (prospect lists) carry more than the basics: tags, a mobile,
       // a mailing address, "do not text" and extra research fields. All optional; a file without them imports as before.
-      const xTags = importList(r.tags);
+      const xTags = importList([...importList(r.tags), ...fileTags]);
       const xMobile = String(r.mobile ?? "").trim() || null;
       const xAddr = {
         address_street: String(r.address_street ?? "").trim() || null, address_city: String(r.address_city ?? "").trim() || null,
@@ -907,6 +926,7 @@ router.post("/contacts/import", requireCrmWrite, safeHandler(async (req: any, re
         if (!sets.length) { skipped++; continue; }
         vals.push(existingId);
         await client.query(`UPDATE contacts SET ${sets.join(", ")} WHERE id = $${i}`, vals);
+        if (referrerId) referredIds.push(existingId);
         updated++;
       } else {
         const insCols: string[] = [];
@@ -946,8 +966,18 @@ router.post("/contacts/import", requireCrmWrite, safeHandler(async (req: any, re
           vals,
         );
         if (ins.rows[0]?.id) createdIds.push(String(ins.rows[0].id));
+        if (referrerId && ins.rows[0]?.id) referredIds.push(String(ins.rows[0].id));
         created++;
       }
+    }
+    // BF_SERVER_IMPORT_REFERRAL_PARTNER_v1 - an existing referrer is never replaced; a code is minted only once.
+    if (referrerId && referredIds.length) {
+      await client.query(
+        `UPDATE contacts SET referrer_id = COALESCE(referrer_id, $2::uuid),
+                ref_code = COALESCE(ref_code, 'BF-' || upper(substr(md5(gen_random_uuid()::text), 1, 10)))
+          WHERE id = ANY($1::uuid[])`,
+        [referredIds, referrerId],
+      );
     }
     await client.query("COMMIT");
   } catch (err) {
@@ -966,7 +996,7 @@ router.post("/contacts/import", requireCrmWrite, safeHandler(async (req: any, re
       emitFieldChanges(silo, c.id, c.before, after, Object.keys(c.after), "import");
     }
   })();
-  return res.json({ ok: true, created, updated, skipped, total: rows.length, matched_by_name: matchedByName, matched_by_phone: matchedByPhone, owners_unmatched: [...unmatchedOwners].slice(0, 50) });
+  return res.json({ ok: true, created, updated, skipped, total: rows.length, referred: referredIds.length, matched_by_name: matchedByName, matched_by_phone: matchedByPhone, owners_unmatched: [...unmatchedOwners].slice(0, 50) });
 }));
 
 // BF_SERVER_CRM_COMPANY_IMPORT_ENDPOINT — upsert companies by name within silo. Mirrors /contacts/import.

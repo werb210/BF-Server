@@ -82,6 +82,24 @@ router.post("/:id/pay", requireAuthorization({ roles: [ROLES.ADMIN] }), safeHand
   res.json({ status: "ok", paidCount: Number(row.paid_count ?? 0), paidAmount: Number(row.paid_amount ?? 0) });
 }));
 
+// BF_SERVER_REFERRAL_PARTNER_v1 (Todd 2026-12-02) - a referral partner Boreal adds itself, for a side deal with no
+// agreement or portal login (e.g. Site Level Financial, whose contractor list is credited to it). The account can't
+// sign in (active = false); contacts imported for it carry it as their referrer, so funded deals are credited.
+router.post("/", requireAuthorization({ roles: [ROLES.ADMIN] }), safeHandler(async (req, res) => {
+  const company = String(req.body?.company_name ?? "").trim().slice(0, 200);
+  if (!company) { res.status(400).json({ error: "company_name_required" }); return; }
+  const slug = company.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "partner";
+  const email = String(req.body?.email ?? "").trim().toLowerCase() || `partner+${slug}@boreal.financial`;
+  const existing = await pool.query(`SELECT id::text AS id FROM users WHERE role = 'Referrer' AND (lower(company_name) = lower($1) OR lower(email) = $2) LIMIT 1`, [company, email]);
+  if (existing.rows[0]) { res.json({ status: "ok", id: existing.rows[0].id, existing: true }); return; }
+  const r = await pool.query(
+    `INSERT INTO users (id, first_name, last_name, email, company_name, role, referrer_status, partner_kind, active, status, profile_complete, created_at, updated_at)
+     VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, 'partner', 'referrer', false, 'ACTIVE', true, now(), now()) RETURNING id::text AS id`,
+    [String(req.body?.first_name ?? "").trim() || company, String(req.body?.last_name ?? "").trim(), email, company, ROLES.REFERRER],
+  );
+  res.status(201).json({ status: "ok", id: r.rows[0].id, existing: false });
+}));
+
 // GET /api/admin/referrers/:id/detail - one referrer's referrals + matched apps.
 router.get("/:id/detail", safeHandler(async (req, res) => {
   const id = String(req.params.id || "");
