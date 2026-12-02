@@ -18,6 +18,7 @@
 // swallow any future test that happened to match, which is exactly how a suite
 // rots. Adding a file here has to be a decision someone makes on purpose.
 export const INTEGRATION_TEST_FILES: string[] = [
+  "src/__tests__/importReferralPartner.v1.integration.test.ts", // BF_SERVER_IMPORT_REFERRAL_PARTNER_v1 - needs Postgres
   "src/__tests__/lenderDirectory.integration.test.ts", // BF_SERVER_LENDER_DIRECTORY_v1 - needs Postgres
   "src/__tests__/boardOrderTasksAccess.integration.test.ts", // BF_SERVER_BOARD_ORDER_v1 - needs Postgres
   "src/__tests__/engagement.v1.integration.test.ts", // BF_SERVER_ENGAGEMENT_v1 - needs Postgres
