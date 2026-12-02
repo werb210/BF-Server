@@ -51,6 +51,7 @@ export function queryFromParams(p: Record<string, unknown>): DirectoryQuery {
     amount: numOrNull(p.amount), creditScore: numOrNull(p.credit), timeInBusinessMonths: numOrNull(p.tib), annualRevenue: numOrNull(p.revenue),
     industry: String(p.industry ?? "").trim() || null,
     inBf: String(p.in_bf ?? "") === "1",
+    occ: list(p.occ),
   };
 }
 
@@ -62,7 +63,7 @@ router.get("/search", ...staff, safeHandler(async (req: any, res: any) => {
   const all = search(lenders, query, outcomes);
   if (String(req.query?.format ?? "") === "csv") {
     const head = ["company", "type", "country", "hq_state", "lends_in", "accepts_broker_deals", "products", "min_amount", "max_amount",
-      "website", "contact_name", "contact_title", "contact_email", "contact_phone", "broker_submission", "broker_submission_contact", "score", "lender_id"];
+      "website", "contact_name", "contact_title", "contact_email", "contact_phone", "broker_submission", "broker_submission_contact", "occ_1194_eligible", "score", "lender_id"];
     const lines = [head.join(",")];
     for (const m of all) {
       const l = m.lender;
@@ -70,7 +71,7 @@ router.get("/search", ...staff, safeHandler(async (req: any, res: any) => {
       const maxs = m.products.map((p) => p.max_amount).filter((x): x is number => x != null);
       lines.push([l.company, l.type, l.country, l.hq_state, l.lends_in, l.accepts_broker_deals, m.products.map((p) => p.product).join(" "),
         mins.length ? Math.min(...mins) : "", maxs.length ? Math.max(...maxs) : "", l.website, l.main_contact_name, l.main_contact_title,
-        l.main_contact_email, l.main_contact_phone, l.broker_submission, l.broker_submission_contact, m.score, l.lender_id].map(csvCell).join(","));
+        l.main_contact_email, l.main_contact_phone, l.broker_submission, l.broker_submission_contact, l.occ_1194_eligible, m.score, l.lender_id].map(csvCell).join(","));
     }
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="lenders-${new Date().toISOString().slice(0, 10)}.csv"`);
@@ -88,16 +89,17 @@ router.get("/search", ...staff, safeHandler(async (req: any, res: any) => {
 
 router.get("/facets", ...staff, safeHandler(async (_req: any, res: any) => {
   const { lenders } = await loadDirectory(pool);
-  const types: Record<string, number> = {}; const products: Record<string, number> = {}; const countries: Record<string, number> = {}; const broker: Record<string, number> = {};
+  const types: Record<string, number> = {}; const products: Record<string, number> = {}; const countries: Record<string, number> = {}; const broker: Record<string, number> = {}; const occ: Record<string, number> = {};
   for (const l of lenders) {
     types[l.type ?? "unknown"] = (types[l.type ?? "unknown"] ?? 0) + 1;
     countries[l.country ?? "unknown"] = (countries[l.country ?? "unknown"] ?? 0) + 1;
     broker[l.accepts_broker_deals ?? "unknown"] = (broker[l.accepts_broker_deals ?? "unknown"] ?? 0) + 1;
+    if (l.occ_1194_eligible) occ[l.occ_1194_eligible] = (occ[l.occ_1194_eligible] ?? 0) + 1;
     for (const p of new Set(l.products.map((x) => x.product))) products[p] = (products[p] ?? 0) + 1;
   }
   const last = await pool.query(`SELECT file_name, lenders, products, created_at FROM lender_directory_imports ORDER BY created_at DESC LIMIT 1`);
   const pending = await pool.query(`SELECT count(*)::int AS n FROM lender_directory_changes WHERE status = 'pending'`);
-  res.json({ total: lenders.length, types, products, countries, broker, last_import: last.rows[0] ?? null, pending_changes: pending.rows[0]?.n ?? 0 });
+  res.json({ total: lenders.length, types, products, countries, broker, occ, last_import: last.rows[0] ?? null, pending_changes: pending.rows[0]?.n ?? 0 });
 }));
 
 function secret(): string { return String(process.env.LENDER_DIRECTORY_LINK_SECRET || process.env.JWT_SECRET || ""); }
@@ -192,24 +194,47 @@ router.post("/proposals", ...staff, safeHandler(async (req: any, res: any) => {
   res.json({ ok: true, ...r });
 }));
 
+// BF_SERVER_LENDER_DIRECTORY_BATCHES_v1 - the review screen lists every waiting batch with its size (a research run
+// can send thousands of changes), loads one batch's changes when opened, and "Accept all" works on the whole batch.
+router.get("/change-sets", ...staff, safeHandler(async (_req: any, res: any) => {
+  const r = await pool.query(
+    `SELECT s.id::text AS set_id, s.source, s.title, s.submitted_name, s.submitted_email, s.created_at, count(*)::int AS pending,
+            count(*) FILTER (WHERE c.kind = 'new_lender')::int AS new_lenders, count(*) FILTER (WHERE c.kind = 'update_lender')::int AS lender_updates,
+            count(*) FILTER (WHERE c.kind IN ('new_product','update_product'))::int AS product_changes
+       FROM lender_directory_change_sets s JOIN lender_directory_changes c ON c.set_id = s.id
+      WHERE c.status = 'pending' GROUP BY s.id ORDER BY s.created_at`);
+  res.json({ rows: r.rows, total: r.rows.reduce((n: number, x: any) => n + x.pending, 0) });
+}));
+
 router.get("/changes", ...staff, safeHandler(async (req: any, res: any) => {
   const status = ["pending", "applied", "rejected"].includes(String(req.query?.status)) ? String(req.query.status) : "pending";
+  const setId = UUID.test(String(req.query?.set_id ?? "")) ? String(req.query.set_id) : null;
+  const limit = Math.min(2000, Math.max(1, Number(req.query?.limit) || 2000));
   const r = await pool.query(
     `SELECT c.id::text AS id, c.set_id::text AS set_id, c.lender_id, c.company, c.kind, c.product, c.before, c.after, c.source_url, c.status,
             c.created_at, s.source, s.title, s.submitted_name, s.submitted_email
        FROM lender_directory_changes c JOIN lender_directory_change_sets s ON s.id = c.set_id
-      WHERE c.status = $1 ORDER BY c.created_at DESC, c.company LIMIT 2000`, [status]);
+      WHERE c.status = $1 AND ($2::uuid IS NULL OR c.set_id = $2::uuid) ORDER BY c.created_at DESC, c.company LIMIT $3`, [status, setId, limit]);
   res.json({ rows: r.rows });
 }));
 
 const idList = (v: unknown): string[] => (Array.isArray(v) ? v : []).map(String).filter((x) => UUID.test(x)).slice(0, 5000);
+
+/** ids, or every pending change in the given batches. */
+async function changeIds(body: any): Promise<string[]> {
+  const sets = (Array.isArray(body?.set_ids) ? body.set_ids : []).map(String).filter((x: string) => UUID.test(x));
+  if (!sets.length) return idList(body?.ids);
+  const r = await pool.query(`SELECT id::text AS id FROM lender_directory_changes WHERE status = 'pending' AND set_id = ANY($1::uuid[])`, [sets]);
+  return r.rows.map((x: any) => x.id);
+}
+
 router.post("/changes/apply", ...adminOnly, safeHandler(async (req: any, res: any) => {
-  const ids = idList(req.body?.ids);
+  const ids = await changeIds(req.body);
   if (!ids.length) return res.status(400).json({ error: "ids_required" });
   res.json({ ok: true, ...(await applyChanges(pool, ids, userId(req))) });
 }));
 router.post("/changes/reject", ...adminOnly, safeHandler(async (req: any, res: any) => {
-  const ids = idList(req.body?.ids);
+  const ids = await changeIds(req.body);
   if (!ids.length) return res.status(400).json({ error: "ids_required" });
   res.json({ ok: true, rejected: await rejectChanges(pool, ids, userId(req)) });
 }));

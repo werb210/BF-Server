@@ -27,7 +27,7 @@ describe("lender directory", () => {
     const r = await request(await app()).post("/api/lender-directory/import").set("Authorization", bearer("Admin")).send({
       final: true, file_name: `test-${tag}.xlsx`,
       lenders: [
-        { lender_id: L1, company: `Big Sky Bank ${tag}`, country: "US", type: "bank", hq_state: "MT", lends_in: "MT, WY", accepts_broker_deals: "referral_only", sba_7a_count_12m: 12 },
+        { lender_id: L1, company: `Big Sky Bank ${tag}`, country: "US", type: "bank", hq_state: "MT", lends_in: "MT, WY", accepts_broker_deals: "referral_only", sba_7a_count_12m: 12, occ_1194_eligible: "Yes" },
         { lender_id: L2, company: `Prairie Equipment ${tag}`, country: "CA", type: "leasing_company", lends_in: "NATIONAL_CA", accepts_broker_deals: "yes", broker_submission: "email", broker_submission_contact: "deals@example.com" },
         { lender_id: L3, company: `No Broker Credit Union ${tag}`, country: "US", type: "credit_union", lends_in: "Montana", accepts_broker_deals: "no" },
         { lender_id: "", company: "no id" },
@@ -64,6 +64,9 @@ describe("lender directory", () => {
     const sba = await request(a).get(`/api/lender-directory/search?product=SBA_GOVERNMENT&q=${tag}`).set("Authorization", bearer("Staff"));
     expect(sba.body.rows.map((r: any) => r.lender_id)).toEqual([L1]);
     expect(sba.body.rows[0].reasons.map((x: any) => x.label)).toContain("SBA loans in the last 12 months: 12");
+    // BF_SERVER_LENDER_DIRECTORY_PGI_v1 - "which lenders can offer PGI under OCC IL 1194".
+    const pgi = await request(a).get(`/api/lender-directory/search?occ=yes&q=${tag}&broker=yes,referral_only,unknown,no`).set("Authorization", bearer("Staff"));
+    expect(pgi.body.rows.map((r: any) => [r.lender_id, r.occ_1194_eligible])).toEqual([[L1, "yes"]]);
   });
 
   it("matches a deal on product, province, amount and credit, and explains why", async () => {
@@ -116,6 +119,18 @@ describe("lender directory", () => {
     expect(t.rows[0].m).toBe(1000000); // rejected
     const n = await pool.query(`SELECT d.lends_in, p.max_amount::float8 AS m FROM lender_directory d JOIN lender_directory_products p USING (lender_id) WHERE d.lender_id = $1`, [`${tag}-new`]);
     expect(n.rows[0]).toEqual({ lends_in: ["NATIONAL_US"], m: 250000 });
+
+    // BF_SERVER_LENDER_DIRECTORY_BATCHES_v1 - a whole batch is listed with its size and accepted in one go.
+    const big = await request(a).post("/api/lender-directory/proposals").set("Authorization", bearer("Staff")).send({
+      title: `Big batch ${tag}`, lenders: [1, 2, 3].map((i) => ({ lender_id: `${tag}-b${i}`, company: `Batch Lender ${i} ${tag}`, country: "US" })),
+    });
+    const sets = await request(a).get("/api/lender-directory/change-sets").set("Authorization", bearer("Staff"));
+    const set = sets.body.rows.find((x: any) => x.title === `Big batch ${tag}`);
+    expect(set).toMatchObject({ set_id: big.body.set_id, pending: 3, new_lenders: 3 });
+    expect((await request(a).get(`/api/lender-directory/changes?set_id=${set.set_id}&limit=2`).set("Authorization", bearer("Staff"))).body.rows).toHaveLength(2);
+    const all = await request(a).post("/api/lender-directory/changes/apply").set("Authorization", bearer("Admin")).send({ set_ids: [set.set_id] });
+    expect(all.body).toMatchObject({ ok: true, applied: 3, failed: 0 });
+    expect((await pool.query(`SELECT count(*)::int AS n FROM lender_directory WHERE lender_id LIKE $1`, [`${tag}-b%`])).rows[0].n).toBe(3);
   });
 
   it("gives each lender a link to propose its own criteria", async () => {
