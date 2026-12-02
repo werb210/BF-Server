@@ -494,6 +494,12 @@ export async function start(): Promise<void> {
     try { const w = startTodoReconcileWorker(pool); workerStops.push(w.stop); console.log("[startup] todo-reconcile worker started"); }
     catch (err) { console.error("[startup] todo-reconcile worker failed to start:", err); }
 
+    // BF_SERVER_LENDER_DIRECTORY_v1 - match open applications against the lender directory and learn from submissions.
+    const { startLenderDirectoryWorker } = await import("./workers/lenderDirectoryWorker.js");
+    await workerStagger();
+    try { const w = startLenderDirectoryWorker(pool); workerStops.push(w.stop); console.log("[startup] lender-directory worker started"); }
+    catch (err) { console.error("[startup] lender-directory worker failed to start:", err); }
+
     // BF_SERVER_TASKS_M6_v1 - task reminders + recurrence catch-up + daily digest.
     const { startTaskRemindersWorker } = await import("./workers/taskRemindersWorker.js");
     await workerStagger();
