@@ -119,6 +119,18 @@ describe("lender directory", () => {
     expect(t.rows[0].m).toBe(1000000); // rejected
     const n = await pool.query(`SELECT d.lends_in, p.max_amount::float8 AS m FROM lender_directory d JOIN lender_directory_products p USING (lender_id) WHERE d.lender_id = $1`, [`${tag}-new`]);
     expect(n.rows[0]).toEqual({ lends_in: ["NATIONAL_US"], m: 250000 });
+
+    // BF_SERVER_LENDER_DIRECTORY_BATCHES_v1 - a whole batch is listed with its size and accepted in one go.
+    const big = await request(a).post("/api/lender-directory/proposals").set("Authorization", bearer("Staff")).send({
+      title: `Big batch ${tag}`, lenders: [1, 2, 3].map((i) => ({ lender_id: `${tag}-b${i}`, company: `Batch Lender ${i} ${tag}`, country: "US" })),
+    });
+    const sets = await request(a).get("/api/lender-directory/change-sets").set("Authorization", bearer("Staff"));
+    const set = sets.body.rows.find((x: any) => x.title === `Big batch ${tag}`);
+    expect(set).toMatchObject({ set_id: big.body.set_id, pending: 3, new_lenders: 3 });
+    expect((await request(a).get(`/api/lender-directory/changes?set_id=${set.set_id}&limit=2`).set("Authorization", bearer("Staff"))).body.rows).toHaveLength(2);
+    const all = await request(a).post("/api/lender-directory/changes/apply").set("Authorization", bearer("Admin")).send({ set_ids: [set.set_id] });
+    expect(all.body).toMatchObject({ ok: true, applied: 3, failed: 0 });
+    expect((await pool.query(`SELECT count(*)::int AS n FROM lender_directory WHERE lender_id LIKE $1`, [`${tag}-b%`])).rows[0].n).toBe(3);
   });
 
   it("gives each lender a link to propose its own criteria", async () => {

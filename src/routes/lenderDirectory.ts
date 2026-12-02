@@ -194,24 +194,47 @@ router.post("/proposals", ...staff, safeHandler(async (req: any, res: any) => {
   res.json({ ok: true, ...r });
 }));
 
+// BF_SERVER_LENDER_DIRECTORY_BATCHES_v1 - the review screen lists every waiting batch with its size (a research run
+// can send thousands of changes), loads one batch's changes when opened, and "Accept all" works on the whole batch.
+router.get("/change-sets", ...staff, safeHandler(async (_req: any, res: any) => {
+  const r = await pool.query(
+    `SELECT s.id::text AS set_id, s.source, s.title, s.submitted_name, s.submitted_email, s.created_at, count(*)::int AS pending,
+            count(*) FILTER (WHERE c.kind = 'new_lender')::int AS new_lenders, count(*) FILTER (WHERE c.kind = 'update_lender')::int AS lender_updates,
+            count(*) FILTER (WHERE c.kind IN ('new_product','update_product'))::int AS product_changes
+       FROM lender_directory_change_sets s JOIN lender_directory_changes c ON c.set_id = s.id
+      WHERE c.status = 'pending' GROUP BY s.id ORDER BY s.created_at`);
+  res.json({ rows: r.rows, total: r.rows.reduce((n: number, x: any) => n + x.pending, 0) });
+}));
+
 router.get("/changes", ...staff, safeHandler(async (req: any, res: any) => {
   const status = ["pending", "applied", "rejected"].includes(String(req.query?.status)) ? String(req.query.status) : "pending";
+  const setId = UUID.test(String(req.query?.set_id ?? "")) ? String(req.query.set_id) : null;
+  const limit = Math.min(2000, Math.max(1, Number(req.query?.limit) || 2000));
   const r = await pool.query(
     `SELECT c.id::text AS id, c.set_id::text AS set_id, c.lender_id, c.company, c.kind, c.product, c.before, c.after, c.source_url, c.status,
             c.created_at, s.source, s.title, s.submitted_name, s.submitted_email
        FROM lender_directory_changes c JOIN lender_directory_change_sets s ON s.id = c.set_id
-      WHERE c.status = $1 ORDER BY c.created_at DESC, c.company LIMIT 2000`, [status]);
+      WHERE c.status = $1 AND ($2::uuid IS NULL OR c.set_id = $2::uuid) ORDER BY c.created_at DESC, c.company LIMIT $3`, [status, setId, limit]);
   res.json({ rows: r.rows });
 }));
 
 const idList = (v: unknown): string[] => (Array.isArray(v) ? v : []).map(String).filter((x) => UUID.test(x)).slice(0, 5000);
+
+/** ids, or every pending change in the given batches. */
+async function changeIds(body: any): Promise<string[]> {
+  const sets = (Array.isArray(body?.set_ids) ? body.set_ids : []).map(String).filter((x: string) => UUID.test(x));
+  if (!sets.length) return idList(body?.ids);
+  const r = await pool.query(`SELECT id::text AS id FROM lender_directory_changes WHERE status = 'pending' AND set_id = ANY($1::uuid[])`, [sets]);
+  return r.rows.map((x: any) => x.id);
+}
+
 router.post("/changes/apply", ...adminOnly, safeHandler(async (req: any, res: any) => {
-  const ids = idList(req.body?.ids);
+  const ids = await changeIds(req.body);
   if (!ids.length) return res.status(400).json({ error: "ids_required" });
   res.json({ ok: true, ...(await applyChanges(pool, ids, userId(req))) });
 }));
 router.post("/changes/reject", ...adminOnly, safeHandler(async (req: any, res: any) => {
-  const ids = idList(req.body?.ids);
+  const ids = await changeIds(req.body);
   if (!ids.length) return res.status(400).json({ error: "ids_required" });
   res.json({ ok: true, rejected: await rejectChanges(pool, ids, userId(req)) });
 }));
