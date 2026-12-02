@@ -26,6 +26,7 @@ BASELINE = pathlib.Path("scripts/table-references-baseline.json")
 NOT_TABLES = {
     "information_schema", "unnest", "generate_series", "jsonb_array_elements",
     "jsonb_each", "lateral", "json_array_elements", "jsonb_to_recordset",
+    "jsonb_populate_record", "jsonb_populate_recordset",  # BF_SERVER_LENDER_DIRECTORY_v1 - set-returning functions
     # Google Ads API resources, queried through GAQL rather than Postgres.
     "campaign", "customer", "keyword_view", "search_term_view", "click_view",
     "campaign_budget", "ad_group", "ad_group_ad", "conversion_action",
