@@ -59,7 +59,7 @@ export function audienceSql(market: string): string {
 
 const COUNTS_SQL = `
   SELECT f.id, f.silo, f.name, f.audience_tags, f.market, f.status, f.daily_new, f.from_name, f.from_email, f.reply_to,
-         f.owner_user_id, f.owner_name, f.link_url, f.booking_url, f.exclude_tags, f.started_at, f.created_at,
+         f.owner_user_id, f.owner_name, f.link_url, f.booking_url, f.exclude_tags, f.ramp_weekly, f.started_at, f.created_at,
          count(m.id)::int AS people,
          count(m.id) FILTER (WHERE m.status = 'queued')::int AS waiting,
          count(m.id) FILTER (WHERE m.first_sent_at IS NOT NULL)::int AS emailed,
@@ -91,7 +91,7 @@ router.get("/tags", wrap(async (req, res) => {
 router.get("/", wrap(async (req, res) => {
   const r = await pool.query(`${COUNTS_SQL} GROUP BY f.id ORDER BY f.created_at`, [siloOf(req)]);
   const now = new Date();
-  res.json({ ok: true, flows: r.rows.map((f) => ({ ...f, new_today_limit: dailyNewCap(f.daily_new, f.started_at ? new Date(f.started_at) : null, now) })) });
+  res.json({ ok: true, flows: r.rows.map((f) => ({ ...f, new_today_limit: dailyNewCap(f.daily_new, f.started_at ? new Date(f.started_at) : null, now, f.ramp_weekly !== false) })) });
 }));
 
 router.post("/", wrap(async (req, res) => {
@@ -167,12 +167,12 @@ router.patch("/:id", wrap(async (req, res) => {
             owner_user_id = CASE WHEN $11::boolean THEN $12::uuid ELSE owner_user_id END, owner_name = CASE WHEN $11::boolean THEN $13 ELSE owner_name END,
             link_url = COALESCE($14, link_url), booking_url = COALESCE($15, booking_url),
             audience_tags = COALESCE($16::text[], audience_tags), market = COALESCE($17, market),
-            exclude_tags = COALESCE($18::text[], exclude_tags), updated_at = now()
+            exclude_tags = COALESCE($18::text[], exclude_tags), ramp_weekly = COALESCE($19::boolean, ramp_weekly), updated_at = now()
       WHERE id = $1`,
     [req.params.id, JSON.stringify(emails), daily, text(b.name, 120), b.from_name !== undefined, text(b.from_name, 120),
       b.from_email !== undefined, text(b.from_email, 200), b.reply_to !== undefined, text(b.reply_to, 200),
       b.owner_user_id !== undefined, ownerId && UUID.test(ownerId) ? ownerId : null, text(b.owner_name, 120),
-      text(b.link_url, 500), text(b.booking_url, 500), tags, market, b.exclude_tags === undefined ? null : cleanTags(b.exclude_tags)],
+      text(b.link_url, 500), text(b.booking_url, 500), tags, market, b.exclude_tags === undefined ? null : cleanTags(b.exclude_tags), typeof b.ramp_weekly === "boolean" ? b.ramp_weekly : null],
   );
   res.json({ ok: true });
 }));

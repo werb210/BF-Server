@@ -94,9 +94,9 @@ export function onClick(m: MemberState, click: Click, nearby: Click[] = []): { t
 }
 
 /** New people started per day: the starting number, doubling each full week the flow has run, 1,000 at most. */
-export function dailyNewCap(dailyNew: number, startedAt: Date | null, now: Date): number {
+export function dailyNewCap(dailyNew: number, startedAt: Date | null, now: Date, rampWeekly = true): number {
   const base = Math.max(1, Math.min(1000, Math.trunc(Number(dailyNew) || 100)));
-  if (!startedAt) return base;
+  if (!startedAt || !rampWeekly) return base; // BF_SERVER_FLOW_STEADY_RATE_v1
   const weeks = Math.max(0, Math.floor((now.getTime() - startedAt.getTime()) / (7 * DAY)));
   return Math.min(1000, base * 2 ** Math.min(weeks, 10));
 }

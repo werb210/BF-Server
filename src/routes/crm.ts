@@ -1410,7 +1410,10 @@ router.patch("/contacts/:id", requireCrmWrite, safeHandler(async (req: any, res:
   const id = String(req.params.id);
   const ALLOWED = [
     "first_name", "last_name", "name", "email", "phone", "job_title",
-    "lead_status", "lifecycle_stage", "owner_id", "company_id", "notes",
+    "lead_status", "lifecycle_stage", "owner_id", "company_id",
+    // BF_SERVER_CONTACT_PATCH_ADDRESS_v1 - "notes" is not a contacts column (every PATCH that sent it failed with a 500);
+    // the address columns are, and had no way to be edited.
+    "address_street", "address_city", "address_state", "address_zip", "address_country",
     "secondary_email", "secondary_phone", // BF_SERVER_CONTACT_SECONDARY_v1
     "phone_extension", // BF_SERVER_v961_PHONE_EXTENSION
   ];
