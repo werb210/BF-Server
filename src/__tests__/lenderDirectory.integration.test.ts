@@ -177,6 +177,12 @@ describe("lender directory", () => {
     expect(m.status).toBe(200);
     expect(m.body.inputs).toMatchObject({ country: "CA", region: "AB", amount: 120000, products: expect.arrayContaining(["EQUIPMENT_FINANCE"]) });
     expect(m.body.matches.map((x: any) => x.lender_id)).toContain(L2);
+    // BF_SERVER_LENDER_DIRECTORY_REMATCH_v1 - the same file again comes from the stored match; a changed product re-matches.
+    expect((await request(a).get(`/api/lender-directory/applications/${appId}/matches`).set("Authorization", bearer("Staff"))).body.cached).toBe(true);
+    await pool.query(`UPDATE applications SET product_category = 'TERM_LOAN' WHERE id = $1`, [appId]);
+    const changed = await request(a).get(`/api/lender-directory/applications/${appId}/matches`).set("Authorization", bearer("Staff"));
+    expect(changed.body).toMatchObject({ cached: false, inputs: { products: ["TERM_LOAN"] } });
+    await pool.query(`UPDATE applications SET product_category = 'EQUIPMENT' WHERE id = $1`, [appId]);
     const o = await request(a).post("/api/lender-directory/outcomes").set("Authorization", bearer("Staff"))
       .send({ lender_id: L2, application_id: appId, product: "EQUIPMENT_FINANCE", amount: 120000, region: "AB", outcome: "funded" });
     expect(o.body.ok).toBe(true);
