@@ -23,7 +23,7 @@ import { safeHandler } from "../middleware/safeHandler.js";
 import { pool } from "../db.js";
 import { search, productsForBucket, type DirectoryQuery } from "../modules/lenderDirectory/match.js";
 import { importBatch, loadDirectory } from "../modules/lenderDirectory/store.js";
-import { matchApplication, matchRow } from "../modules/lenderDirectory/applications.js";
+import { queryForApplication, matchApplication, matchRow } from "../modules/lenderDirectory/applications.js";
 import { applyChanges, proposeChanges, rejectChanges } from "../modules/lenderDirectory/proposals.js";
 import { normalizeRegion } from "../modules/lenderDirectory/regions.js";
 import { toBucketId } from "../modules/applications/productCategoryChange.js";
@@ -132,12 +132,21 @@ router.get("/lenders/:id", ...staff, safeHandler(async (req: any, res: any) => {
   res.json({ lender: l.rows[0], products: p.rows, outcomes: o.rows, pending_changes: c.rows, update_url: updateUrl(id) });
 }));
 
+// Key order differs once stored as jsonb, so compare with sorted keys.
+const canon = (v: unknown): string => JSON.stringify(v, (_k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
+
 router.get("/applications/:id/matches", ...staff, safeHandler(async (req: any, res: any) => {
   const id = String(req.params.id);
   const refresh = String(req.query?.refresh ?? "") === "1";
   if (!refresh) {
     const c = await pool.query(`SELECT inputs, matches, total, new_lender_ids, computed_at::text AS computed_at, seen_at FROM lender_directory_matches WHERE application_id = $1 AND computed_at > now() - interval '1 day'`, [id]);
-    if (c.rows[0]) return res.json({ cached: true, ...c.rows[0] });
+    // BF_SERVER_LENDER_DIRECTORY_REMATCH_v1 (Todd 2026-12-03: product changed to Equipment Finance, directory still
+    // showed term-loan lenders) - the stored match is used only while the file still asks for the same thing.
+    if (c.rows[0]) {
+      const app = await pool.query(`SELECT metadata, requested_amount, product_category FROM applications WHERE id::text = $1::text`, [id]);
+      const same = app.rows[0] && canon(queryForApplication(app.rows[0])) === canon(c.rows[0].inputs);
+      if (same) return res.json({ cached: true, ...c.rows[0] });
+    }
   }
   const r = await matchApplication(pool, id);
   if (!r) return res.status(404).json({ error: "application_not_found" });
