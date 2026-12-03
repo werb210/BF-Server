@@ -217,10 +217,10 @@ export async function createCallTasks(db: Db): Promise<number> {
 
 /** Start today's share of the people still waiting, per flow. */
 export async function startNewPeople(db: Db, now: Date): Promise<number> {
-  const flows = await db.query(`SELECT id, daily_new, started_at FROM crm_flows WHERE status = 'active'`);
+  const flows = await db.query(`SELECT id, daily_new, started_at, ramp_weekly FROM crm_flows WHERE status = 'active'`);
   let started = 0;
   for (const f of flows.rows) {
-    const cap = dailyNewCap(Number(f.daily_new), f.started_at ? new Date(f.started_at) : null, now);
+    const cap = dailyNewCap(Number(f.daily_new), f.started_at ? new Date(f.started_at) : null, now, f.ramp_weekly !== false);
     const used = await db.query(
       `SELECT count(*)::int AS n FROM crm_flow_members
         WHERE flow_id = $1 AND status <> 'queued'
