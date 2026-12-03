@@ -35,11 +35,16 @@ export type ProposalInput = {
 /** Compare incoming rows with the directory and store the differences as one change set. */
 export async function proposeChanges(db: Q, input: ProposalInput): Promise<{ set_id: string | null; changes: number; unchanged: number; skipped: number }> {
   const L = (input.lenders ?? []).map(cleanLender);
-  const P = (input.products ?? []).map(cleanProduct);
+  // BF_SERVER_LENDER_DIRECTORY_REMOVE_PRODUCT_v1 - a product row with "remove": true proposes deleting that product
+  // (e.g. a guessed "term loan" on an equipment lessor). Nothing is deleted until the change is accepted.
+  const isRemove = (r: Row) => r?.remove === true || ["true", "yes", "1"].includes(String(r?.remove ?? "").toLowerCase());
+  const removals = (input.products ?? []).filter(isRemove).map((r) => ({ lender_id: String(r.lender_id ?? "").trim(), product: String(r.product ?? "").trim().toUpperCase(), source_url: r.source_url ?? null }))
+    .filter((r) => r.lender_id && r.product);
+  const P = (input.products ?? []).filter((r) => !isRemove(r)).map(cleanProduct);
   const skipped = L.filter((x) => !x).length + P.filter((x) => !x).length;
   const lenders = L.filter(Boolean) as Row[];
   const products = P.filter(Boolean) as Row[];
-  const ids = [...new Set([...lenders, ...products].map((r) => String(r.lender_id)))];
+  const ids = [...new Set([...lenders, ...products, ...removals].map((r) => String(r.lender_id)))];
   if (!ids.length) return { set_id: null, changes: 0, unchanged: 0, skipped };
   const curL = new Map<string, Row>((await db.query(`SELECT * FROM lender_directory WHERE lender_id = ANY($1::text[])`, [ids])).rows.map((r) => [r.lender_id, r]));
   const curP = new Map<string, Row>((await db.query(`SELECT * FROM lender_directory_products WHERE lender_id = ANY($1::text[])`, [ids])).rows.map((r) => [`${r.lender_id}|${r.product}`, r]));
@@ -61,6 +66,12 @@ export async function proposeChanges(db: Q, input: ProposalInput): Promise<{ set
     if (!Object.keys(after).length && cur) { unchanged++; continue; }
     changes.push({ lender_id: id, company: incomingNames.get(id) ?? curL.get(id)?.company ?? null, kind: cur ? "update_product" : "new_product",
       product: p.product, before, after, source_url: p.source_url ?? null });
+  }
+  for (const r of removals) {
+    const cur = curP.get(`${r.lender_id}|${r.product}`);
+    if (!cur) { unchanged++; continue; }
+    changes.push({ lender_id: r.lender_id, company: curL.get(r.lender_id)?.company ?? null, kind: "remove_product", product: r.product,
+      before: { min_amount: cur.min_amount ?? null, max_amount: cur.max_amount ?? null }, after: { removed: true }, source_url: r.source_url });
   }
   if (!changes.length) return { set_id: null, changes: 0, unchanged, skipped };
   const set = await db.query(
@@ -98,6 +109,8 @@ export async function applyChanges(db: Q, ids: string[], userId: string | null):
         if (cols.length) await db.query(
           `UPDATE lender_directory d SET ${cols.map((k) => `${k} = x.${k}`).join(", ")}, updated_at = now()
              FROM jsonb_populate_record(NULL::lender_directory, $2::jsonb) x WHERE d.lender_id = $1`, [c.lender_id, JSON.stringify(after)]);
+      } else if (c.kind === "remove_product") {
+        await db.query(`DELETE FROM lender_directory_products WHERE lender_id = $1 AND product = $2`, [c.lender_id, c.product]);
       } else {
         const cols = Object.keys(after).filter((k) => (PRODUCT_COLS as readonly string[]).includes(k)).map(ident);
         await db.query(

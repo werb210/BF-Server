@@ -120,6 +120,18 @@ describe("lender directory", () => {
     const n = await pool.query(`SELECT d.lends_in, p.max_amount::float8 AS m FROM lender_directory d JOIN lender_directory_products p USING (lender_id) WHERE d.lender_id = $1`, [`${tag}-new`]);
     expect(n.rows[0]).toEqual({ lends_in: ["NATIONAL_US"], m: 250000 });
 
+    // BF_SERVER_LENDER_DIRECTORY_CHARTER_v1 / REMOVE_PRODUCT_v1 - charter class kept; a guessed product removed on accept.
+    const cr = await request(a).post("/api/lender-directory/proposals").set("Authorization", bearer("Staff")).send({
+      title: `Charter + cleanup ${tag}`, lenders: [{ lender_id: L1, company: `Big Sky Bank ${tag}`, charter_class: "N", occ_1194_eligible: "yes" }],
+      products: [{ lender_id: L1, product: "SBA_7A", remove: true }, { lender_id: L1, product: "NOT_THERE", remove: "yes" }],
+    });
+    expect(cr.body).toMatchObject({ changes: 2 });
+    const crRows = (await request(a).get(`/api/lender-directory/changes?set_id=${cr.body.set_id}`).set("Authorization", bearer("Staff"))).body.rows;
+    expect(crRows.map((c: any) => c.kind).sort()).toEqual(["remove_product", "update_lender"]);
+    await request(a).post("/api/lender-directory/changes/apply").set("Authorization", bearer("Admin")).send({ set_ids: [cr.body.set_id] });
+    expect((await pool.query(`SELECT charter_class, occ_1194_eligible FROM lender_directory WHERE lender_id = $1`, [L1])).rows[0]).toEqual({ charter_class: "N", occ_1194_eligible: "yes" });
+    expect((await pool.query(`SELECT count(*)::int AS n FROM lender_directory_products WHERE lender_id = $1 AND product = 'SBA_7A'`, [L1])).rows[0].n).toBe(0);
+
     // BF_SERVER_LENDER_DIRECTORY_BATCHES_v1 - a whole batch is listed with its size and accepted in one go.
     const big = await request(a).post("/api/lender-directory/proposals").set("Authorization", bearer("Staff")).send({
       title: `Big batch ${tag}`, lenders: [1, 2, 3].map((i) => ({ lender_id: `${tag}-b${i}`, company: `Batch Lender ${i} ${tag}`, country: "US" })),

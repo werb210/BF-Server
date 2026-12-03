@@ -63,7 +63,7 @@ router.get("/search", ...staff, safeHandler(async (req: any, res: any) => {
   const all = search(lenders, query, outcomes);
   if (String(req.query?.format ?? "") === "csv") {
     const head = ["company", "type", "country", "hq_state", "lends_in", "accepts_broker_deals", "products", "min_amount", "max_amount",
-      "website", "contact_name", "contact_title", "contact_email", "contact_phone", "broker_submission", "broker_submission_contact", "occ_1194_eligible", "score", "lender_id"];
+      "website", "contact_name", "contact_title", "contact_email", "contact_phone", "broker_submission", "broker_submission_contact", "occ_1194_eligible", "charter_class", "score", "lender_id"];
     const lines = [head.join(",")];
     for (const m of all) {
       const l = m.lender;
@@ -71,7 +71,7 @@ router.get("/search", ...staff, safeHandler(async (req: any, res: any) => {
       const maxs = m.products.map((p) => p.max_amount).filter((x): x is number => x != null);
       lines.push([l.company, l.type, l.country, l.hq_state, l.lends_in, l.accepts_broker_deals, m.products.map((p) => p.product).join(" "),
         mins.length ? Math.min(...mins) : "", maxs.length ? Math.max(...maxs) : "", l.website, l.main_contact_name, l.main_contact_title,
-        l.main_contact_email, l.main_contact_phone, l.broker_submission, l.broker_submission_contact, l.occ_1194_eligible, m.score, l.lender_id].map(csvCell).join(","));
+        l.main_contact_email, l.main_contact_phone, l.broker_submission, l.broker_submission_contact, l.occ_1194_eligible, l.charter_class ?? null, m.score, l.lender_id].map(csvCell).join(","));
     }
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="lenders-${new Date().toISOString().slice(0, 10)}.csv"`);
@@ -200,7 +200,7 @@ router.get("/change-sets", ...staff, safeHandler(async (_req: any, res: any) => 
   const r = await pool.query(
     `SELECT s.id::text AS set_id, s.source, s.title, s.submitted_name, s.submitted_email, s.created_at, count(*)::int AS pending,
             count(*) FILTER (WHERE c.kind = 'new_lender')::int AS new_lenders, count(*) FILTER (WHERE c.kind = 'update_lender')::int AS lender_updates,
-            count(*) FILTER (WHERE c.kind IN ('new_product','update_product'))::int AS product_changes
+            count(*) FILTER (WHERE c.kind IN ('new_product','update_product','remove_product'))::int AS product_changes
        FROM lender_directory_change_sets s JOIN lender_directory_changes c ON c.set_id = s.id
       WHERE c.status = 'pending' GROUP BY s.id ORDER BY s.created_at`);
   res.json({ rows: r.rows, total: r.rows.reduce((n: number, x: any) => n + x.pending, 0) });
