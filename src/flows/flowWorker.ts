@@ -9,6 +9,7 @@ import { isSendableAt } from "./sendWindow.js";
 import {
   FLOW_WINDOW, dailyNewCap, endsFirstRoundUnopened, secondAddressStartAt, flowJobId, htmlToText, isFlowKey, nextAfterSend, onClick, onOpen, withFooter,
   type Click, type FlowKey, type Track,
+  flowLink,
 } from "./flowEngine.js";
 import { loadFlowAttachments, sendFlowEmail, mailboxReplies, type FlowAttachment, type MailboxReply } from "./flowSend.js";
 import { mergeFields } from "../services/sendgridService.js";
@@ -258,7 +259,7 @@ export async function sendDue(db: Db, deps: FlowDeps, now: Date): Promise<{ sent
   const due = await db.query(
     `SELECT m.id, m.flow_id, m.contact_id, m.track, m.next_key, m.failures, m.round, m.email AS member_email,
             f.silo, f.name AS flow_name, f.emails, f.from_name, f.from_email, f.reply_to, f.link_url, f.booking_url,
-            c.first_name, c.name AS full_name, c.company_name, c.email AS contact_email, c.secondary_email
+            c.first_name, c.name AS full_name, c.company_name, c.email AS contact_email, c.secondary_email, c.ref_code
        FROM crm_flow_members m
        JOIN crm_flows f ON f.id = m.flow_id AND f.status = 'active'
        LEFT JOIN contacts c ON c.id = m.contact_id
@@ -283,7 +284,8 @@ export async function sendDue(db: Db, deps: FlowDeps, now: Date): Promise<{ sent
     const merge = {
       first_name: String(row.first_name ?? "").trim() || full.split(/\s+/)[0] || "there",
       full_name: full, name: full, company: String(row.company_name ?? "").trim() || "your firm",
-      link: String(row.link_url ?? ""), booking_link: String(row.booking_url ?? ""), email: to,
+      ref: String(row.ref_code ?? ""), // BF_SERVER_FLOW_EXCLUDE_REF_v1
+      link: flowLink(row.link_url, { ref: row.ref_code }), booking_link: flowLink(row.booking_url, { ref: row.ref_code }), email: to,
     };
     const fromName = fromNameFor(row.silo, row.from_name);
     const html = withFooter(mergeFields(String(content.body), merge), fromName, row.silo);

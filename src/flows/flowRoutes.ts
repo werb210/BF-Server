@@ -14,7 +14,7 @@ import express, { type Request, type Response } from "express";
 import { pool } from "../db.js";
 import { resolveSiloFromRequest } from "../middleware/silo.js";
 import { mergeFields } from "../services/sendgridService.js";
-import { FLOW_KEYS, FLOW_KEY_LABEL, dailyNewCap, htmlToText, isFlowKey, withFooter } from "./flowEngine.js";
+import { FLOW_KEYS, FLOW_KEY_LABEL, dailyNewCap, flowLink, htmlToText, isFlowKey, withFooter } from "./flowEngine.js";
 import { cleanAttachmentIds, listFlowCollateral, loadFlowAttachments, sendFlowEmail } from "./flowSend.js";
 import { starterEmails } from "./flowStarters.js";
 
@@ -51,12 +51,15 @@ export function audienceSql(market: string): string {
      AND c.email IS NOT NULL AND position('@' in c.email) > 1 AND c.marketing_opt_out = false
      AND EXISTS (SELECT 1 FROM unnest(coalesce(c.tags, '{}')) t WHERE lower(btrim(t)) = ANY($2::text[]))
      ${marketSql}
+     -- BF_SERVER_FLOW_EXCLUDE_REF_v1 - $3 is always the flow id: people with one of its exclude_tags stay out.
+     AND NOT EXISTS (SELECT 1 FROM unnest(coalesce(c.tags, '{}')) xt
+                      WHERE lower(btrim(xt)) = ANY (coalesce((SELECT array(SELECT lower(btrim(e)) FROM unnest(xf.exclude_tags) e) FROM crm_flows xf WHERE xf.id = $3::uuid), '{}')))
      AND NOT EXISTS (SELECT 1 FROM email_suppressions s WHERE lower(s.email) = lower(btrim(c.email)) AND (s.brands IS NULL OR $1 = ANY (s.brands)))`; // BF_SERVER_BRAND_UNSUBSCRIBES_v1
 }
 
 const COUNTS_SQL = `
   SELECT f.id, f.silo, f.name, f.audience_tags, f.market, f.status, f.daily_new, f.from_name, f.from_email, f.reply_to,
-         f.owner_user_id, f.owner_name, f.link_url, f.booking_url, f.started_at, f.created_at,
+         f.owner_user_id, f.owner_name, f.link_url, f.booking_url, f.exclude_tags, f.started_at, f.created_at,
          count(m.id)::int AS people,
          count(m.id) FILTER (WHERE m.status = 'queued')::int AS waiting,
          count(m.id) FILTER (WHERE m.first_sent_at IS NOT NULL)::int AS emailed,
@@ -106,10 +109,10 @@ router.post("/", wrap(async (req, res) => {
   const daily = Math.max(1, Math.min(1000, Math.trunc(Number(req.body?.daily_new) || 100)));
   const ownerId = text(req.body?.owner_user_id, 80);
   const r = await pool.query(
-    `INSERT INTO crm_flows (silo, name, audience_tags, market, daily_new, from_name, from_email, reply_to, owner_user_id, owner_name, link_url, booking_url, emails, created_by)
-     VALUES ($1,$2,$3::text[],$4,$5,$6,$7,$8,$9::uuid,$10,$11,$12,$13::jsonb,$14::uuid) RETURNING id`,
+    `INSERT INTO crm_flows (silo, name, audience_tags, market, daily_new, from_name, from_email, reply_to, owner_user_id, owner_name, link_url, booking_url, emails, created_by, exclude_tags)
+     VALUES ($1,$2,$3::text[],$4,$5,$6,$7,$8,$9::uuid,$10,$11,$12,$13::jsonb,$14::uuid,$15::text[]) RETURNING id`,
     [silo, name, tags, market, daily, text(req.body?.from_name, 120), fromEmail, replyTo, ownerId && UUID.test(ownerId) ? ownerId : null,
-      text(req.body?.owner_name, 120), text(req.body?.link_url, 500), text(req.body?.booking_url, 500), JSON.stringify(starterEmails(silo)), userId(req)],
+      text(req.body?.owner_name, 120), text(req.body?.link_url, 500), text(req.body?.booking_url, 500), JSON.stringify(starterEmails(silo)), userId(req), cleanTags(req.body?.exclude_tags ?? [])],
   );
   res.status(201).json({ ok: true, id: r.rows[0].id });
 }));
@@ -163,12 +166,13 @@ router.patch("/:id", wrap(async (req, res) => {
             reply_to = CASE WHEN $9::boolean THEN $10 ELSE reply_to END,
             owner_user_id = CASE WHEN $11::boolean THEN $12::uuid ELSE owner_user_id END, owner_name = CASE WHEN $11::boolean THEN $13 ELSE owner_name END,
             link_url = COALESCE($14, link_url), booking_url = COALESCE($15, booking_url),
-            audience_tags = COALESCE($16::text[], audience_tags), market = COALESCE($17, market), updated_at = now()
+            audience_tags = COALESCE($16::text[], audience_tags), market = COALESCE($17, market),
+            exclude_tags = COALESCE($18::text[], exclude_tags), updated_at = now()
       WHERE id = $1`,
     [req.params.id, JSON.stringify(emails), daily, text(b.name, 120), b.from_name !== undefined, text(b.from_name, 120),
       b.from_email !== undefined, text(b.from_email, 200), b.reply_to !== undefined, text(b.reply_to, 200),
       b.owner_user_id !== undefined, ownerId && UUID.test(ownerId) ? ownerId : null, text(b.owner_name, 120),
-      text(b.link_url, 500), text(b.booking_url, 500), tags, market],
+      text(b.link_url, 500), text(b.booking_url, 500), tags, market, b.exclude_tags === undefined ? null : cleanTags(b.exclude_tags)],
   );
   res.json({ ok: true });
 }));
@@ -199,7 +203,9 @@ router.post("/:id/test", wrap(async (req, res) => {
   const f = await pool.query(`SELECT * FROM crm_flows WHERE id = $1 AND silo = $2`, [req.params.id, silo]);
   if (!f.rowCount) return res.status(404).json({ ok: false, error: "not_found" });
   const flow = f.rows[0];
-  const merge = { first_name: "Sample", full_name: "Sample Person", name: "Sample Person", company: "Sample Company", link: flow.link_url ?? "", booking_link: flow.booking_url ?? "", email: to };
+  const sample = { ref: "BF-SAMPLE0000" };
+  const merge = { first_name: "Sample", full_name: "Sample Person", name: "Sample Person", company: "Sample Company", ...sample,
+    link: flowLink(flow.link_url, sample), booking_link: flowLink(flow.booking_url, sample), email: to };
   const fromName = String(flow.from_name ?? "").trim() || (silo === "KS" ? "Keystone" : "Boreal Financial");
   let sent = 0;
   const errors: string[] = [];

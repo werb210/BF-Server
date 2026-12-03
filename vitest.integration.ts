@@ -23,6 +23,7 @@ export const INTEGRATION_TEST_FILES: string[] = [
   "src/__tests__/boardOrderTasksAccess.integration.test.ts", // BF_SERVER_BOARD_ORDER_v1 - needs Postgres
   "src/__tests__/engagement.v1.integration.test.ts", // BF_SERVER_ENGAGEMENT_v1 - needs Postgres
   "src/__tests__/flowRestore.v1.integration.test.ts", // BF_SERVER_FLOW_RESTORE_v1 - needs Postgres
+  "src/__tests__/flowExcludeRef.v1.integration.test.ts", // BF_SERVER_FLOW_EXCLUDE_REF_v1 - needs Postgres
   "src/__tests__/phoneExtension.v961.integration.test.ts", // BF_SERVER_v961_PHONE_EXTENSION - needs Postgres
   "src/__tests__/crmHistoryRecycle.integration.test.ts",
   "src/__tests__/outlookCard.integration.test.ts", // BF_SERVER_OUTLOOK_CARD_v1 - needs Postgres // BF_SERVER_CRM_HISTORY_RECYCLE_v1 - needs Postgres

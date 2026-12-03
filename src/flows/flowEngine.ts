@@ -127,3 +127,13 @@ export function parseFlowJobId(v: unknown): { flowId: string; key: FlowKey } | n
   const m = /^crmflow:([0-9a-f-]{36}):([a-z0-9]+)$/i.exec(String(v ?? ""));
   return m && isFlowKey(m[2]) ? { flowId: m[1]!, key: m[2] } : null;
 }
+
+/** BF_SERVER_FLOW_EXCLUDE_REF_v1 - a flow's page or booking link may carry {{ref}} (the contact's referral code), e.g.
+ *  https://boreal.financial/construction/electrical?ref={{ref}}. With no code the empty ref=... pair is dropped. */
+export function flowLink(url: unknown, vars: { ref?: string | null }): string {
+  const raw = String(url ?? "").trim();
+  if (!raw) return "";
+  const ref = String(vars.ref ?? "").trim();
+  const filled = raw.replace(/\{\{\s*ref\s*\}\}/gi, encodeURIComponent(ref));
+  return ref ? filled : filled.replace(/([?&])ref=(&|$)/, (_m, a, b) => (b ? a : "")).replace(/[?&]$/, "");
+}
