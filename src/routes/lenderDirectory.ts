@@ -25,6 +25,7 @@ import { search, productsForBucket, type DirectoryQuery } from "../modules/lende
 import { importBatch, loadDirectory } from "../modules/lenderDirectory/store.js";
 import { queryForApplication, matchApplication, matchRow } from "../modules/lenderDirectory/applications.js";
 import { applyChanges, proposeChanges, rejectChanges } from "../modules/lenderDirectory/proposals.js";
+import { mergeLenders, removeLenders } from "../modules/lenderDirectory/mergeRemove.js";
 import { normalizeRegion } from "../modules/lenderDirectory/regions.js";
 import { toBucketId } from "../modules/applications/productCategoryChange.js";
 
@@ -246,6 +247,24 @@ router.post("/changes/reject", ...adminOnly, safeHandler(async (req: any, res: a
   const ids = await changeIds(req.body);
   if (!ids.length) return res.status(400).json({ error: "ids_required" });
   res.json({ ok: true, rejected: await rejectChanges(pool, ids, userId(req)) });
+}));
+
+// BF_SERVER_LENDER_DIRECTORY_MERGE_REMOVE_v1 - fold duplicates into one row; take out rows that are not lenders we use.
+//   POST /api/lender-directory/lenders/merge   { pairs: [{ keep, remove }] }
+//   POST /api/lender-directory/lenders/remove  { ids: [], reason }
+router.post("/lenders/merge", ...adminOnly, safeHandler(async (req: any, res: any) => {
+  const pairs = (Array.isArray(req.body?.pairs) ? req.body.pairs : []).slice(0, 500)
+    .map((p: any) => ({ keep: String(p?.keep ?? "").trim(), remove: String(p?.remove ?? "").trim() }));
+  if (!pairs.length) return res.status(400).json({ error: "pairs_required" });
+  const results = await mergeLenders(pairs, userId(req));
+  res.json({ ok: true, merged: results.filter((r) => r.ok).length, results });
+}));
+router.post("/lenders/remove", ...adminOnly, safeHandler(async (req: any, res: any) => {
+  const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map((x: any) => String(x ?? "").trim()).filter(Boolean))].slice(0, 500) as string[];
+  if (!ids.length) return res.status(400).json({ error: "ids_required" });
+  const reason = String(req.body?.reason ?? "").trim().slice(0, 1000) || null;
+  const results = await removeLenders(ids, reason, userId(req));
+  res.json({ ok: true, removed: results.filter((r) => r.ok).length, results });
 }));
 
 router.post("/import", ...adminOnly, safeHandler(async (req: any, res: any) => {
