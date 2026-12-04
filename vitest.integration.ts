@@ -20,6 +20,7 @@
 export const INTEGRATION_TEST_FILES: string[] = [
   "src/__tests__/importReferralPartner.v1.integration.test.ts", // BF_SERVER_IMPORT_REFERRAL_PARTNER_v1 - needs Postgres
   "src/__tests__/lenderDirectory.integration.test.ts", // BF_SERVER_LENDER_DIRECTORY_v1 - needs Postgres
+  "src/__tests__/lenderDirectoryMergeRemove.integration.test.ts", // BF_SERVER_LENDER_DIRECTORY_MERGE_REMOVE_v1 - needs Postgres
   "src/__tests__/boardOrderTasksAccess.integration.test.ts", // BF_SERVER_BOARD_ORDER_v1 - needs Postgres
   "src/__tests__/engagement.v1.integration.test.ts", // BF_SERVER_ENGAGEMENT_v1 - needs Postgres
   "src/__tests__/flowRestore.v1.integration.test.ts", // BF_SERVER_FLOW_RESTORE_v1 - needs Postgres
