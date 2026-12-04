@@ -211,6 +211,8 @@ export function roomConferenceAttrs(roomId: string, caller?: string | null): Rec
   const from = caller ? "&from=" + encodeURIComponent(caller) : "";
   return {
     startConferenceOnEnter: true, endConferenceOnExit: false, beep: "onEnter", record: "record-from-start",
+    // BF_SERVER_MEETING_DIAL_FIX_v1 - alone in the room: "you're the first one here, stay on the line" (then music).
+    waitUrl: base + "/api/webhooks/twilio/meeting-room-wait", waitMethod: "POST",
     statusCallback: base + "/api/webhooks/twilio/meeting-room-status?room=" + encodeURIComponent(roomId) + from,
     statusCallbackEvent: "start end join leave",
     statusCallbackMethod: "POST",
@@ -218,6 +220,16 @@ export function roomConferenceAttrs(roomId: string, caller?: string | null): Rec
     recordingStatusCallbackEvent: "in-progress completed absent",
     recordingStatusCallbackMethod: "POST",
   };
+}
+
+/** BF_SERVER_MEETING_DIAL_FIX_v1 - what someone alone in a meeting room hears: told to stay on the line, then music. */
+export async function meetingRoomWaitTwiml(): Promise<string> {
+  const { default: VoiceResponse } = await import("twilio/lib/twiml/VoiceResponse.js");
+  const { DEFAULT_HOLD_MUSIC } = await import("../callQueues/queues.js");
+  const v = new VoiceResponse();
+  v.say({ voice: "Polly.Joanna" } as any, "You're the first one here. Please stay on the line. You'll be connected as soon as someone else joins the meeting.");
+  v.play({ loop: 0 } as any, DEFAULT_HOLD_MUSIC);
+  return v.toString();
 }
 
 export async function staffRoomJoinTwiml(room: MeetingRoom | null, now = new Date(), caller: string | null = null): Promise<string> {

@@ -30,6 +30,8 @@ const q = vi.fn(async (sql: string, p: any[] = []) => {
     return { rows: db.contacts.filter((c) => c.silo === p[0] && (last10(c.phone) === last10(p[1]) || last10(c.secondary_phone) === last10(p[1]))).map((c) => ({ id: c.id })) };
   }
   if (sql.startsWith("INSERT INTO contacts")) { const c = { id: `c-new-${db.contacts.length}`, name: p[0], phone: p[1], silo: p[2], tags: ["conference_caller"] }; db.contacts.push(c); return { rows: [{ id: c.id }] }; }
+  // BF_SERVER_MEETING_DIAL_FIX_v1 - staff direct numbers.
+  if (sql.includes("FROM users") && sql.includes("direct_number")) return { rows: last10(p[0]) === "8254511768" ? [{ id: "u-todd" }] : [] };
   if (sql.includes("FROM users WHERE id::text = $1")) return { rows: p[0] === "u-staff" || p[1] === "u-staff" ? [{ id: "u-staff" }] : [] };
   if (sql.startsWith("INSERT INTO conference_participants")) {
     db.participants.push({ conference_id: p[0], call_sid: p[1], identity: p[2], phone: p[3], kind: p[4], contact_id: p[5], user_id: p[6], status: "joined" });
@@ -142,6 +144,33 @@ describe("conference room status webhook", () => {
     expect(toE164("(780) 555-1212")).toBe("+17805551212");
     expect(toE164("client:u-1")).toBeNull();
     expect(toE164("")).toBeNull();
+  });
+});
+
+describe("BF_SERVER_MEETING_DIAL_FIX_v1", () => {
+  it("a staff member's own direct number joining a room is staff, never a new contact", async () => {
+    const before = db.contacts.length;
+    await handleRoomStatus({ roomId: ROOM, event: "participant-join", callSid: "CA-own-line", from: "+18254511768", conferenceSid: "CF-own" } as any, q as any);
+    expect(db.contacts.length).toBe(before);
+    expect(db.participants.find((x) => x.call_sid === "CA-own-line")).toMatchObject({ contact_id: null, user_id: "u-todd" });
+  });
+
+  it("someone alone in a room is told they are the first one there and to stay on the line", async () => {
+    const a = roomConferenceAttrs("r1", null);
+    expect(String(a.waitUrl)).toContain("/api/webhooks/twilio/meeting-room-wait");
+    const { meetingRoomWaitTwiml } = await import("../services/meetingRooms.js");
+    const xml = await meetingRoomWaitTwiml();
+    expect(xml).toContain("You're the first one here. Please stay on the line.");
+    expect(xml).toMatch(/<Play loop="0">/);
+  });
+
+  it("knows Boreal's own main line in any format", async () => {
+    const { isMainLineNumber } = await import("../voice/mainLine.js");
+    const env = { TWILIO_PHONE_NUMBER: "+18666318939" } as any;
+    expect(isMainLineNumber("(866) 631-8939", env)).toBe(true);
+    expect(isMainLineNumber("+18666318939", env)).toBe(true);
+    expect(isMainLineNumber("+17802648467", env)).toBe(false);
+    expect(isMainLineNumber("", env)).toBe(false);
   });
 });
 
