@@ -62,6 +62,21 @@ export async function contactForPhone(q: Q, silo: string, phone: string): Promis
   return { id: ins.rows[0].id, created: true };
 }
 
+async function isOwnNumber(q: Q, phone: string): Promise<boolean> {
+  const { isMainLineNumber } = await import("../voice/mainLine.js");
+  if (isMainLineNumber(phone)) return true;
+  return Boolean(await userForDirectNumber(q, phone));
+}
+
+async function userForDirectNumber(q: Q, phone: string): Promise<string | null> {
+  const r = await q(
+    `SELECT id::text AS id FROM users
+      WHERE right(regexp_replace(COALESCE(direct_number, ''), '[^0-9]', '', 'g'), 10) = right(regexp_replace($1::text, '[^0-9]', '', 'g'), 10)
+        AND length(regexp_replace(COALESCE(direct_number, ''), '[^0-9]', '', 'g')) >= 10
+      LIMIT 1`, [phone]);
+  return r.rows[0]?.id ?? null;
+}
+
 async function userForIdentity(q: Q, identity: string): Promise<string | null> {
   const bare = identity.replace(/^(staff|user)[_:-]/i, "");
   const r = await q(`SELECT id::text AS id FROM users WHERE id::text = $1 OR lower(email) = lower($1) OR id::text = $2 LIMIT 1`, [identity, bare]);
@@ -114,6 +129,10 @@ export async function handleRoomStatus(input: RoomStatusInput, q: Q = defaultQue
       let contactId: string | null = null;
       let userId: string | null = null;
       if (identity) userId = await userForIdentity(q, identity);
+      // BF_SERVER_MEETING_DIAL_FIX_v1 - a call from one of Boreal's own numbers (the main line, a staff member's direct
+      // number) is staff, never a new "Caller +1..." contact: a staff dial-in on 2026-12-04 created a contact for Todd's
+      // own direct line, flagged for marketing, holding years of verification texts sent to that number.
+      else if (phone && await isOwnNumber(q, phone)) userId = await userForDirectNumber(q, phone);
       else if (phone) {
         const c = await contactForPhone(q, room.silo, phone);
         contactId = c.id;

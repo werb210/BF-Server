@@ -561,7 +561,11 @@ router.post("/calls", auth, async (req: any, res) => {
       // BF_SERVER_v829_DIALER_RELIABILITY - dialOnJoin (the iPhone dialler): the customer is dialled when the staff
       // leg joins the conference (conferenceWebhooks /conference/join), so a staff side that fails or hangs up during
       // setup never leaves the customer ringing into an empty call.
-      const dialOnJoin = target.dialOnJoin === true;
+      // BF_SERVER_MEETING_DIAL_FIX_v1 - dialling Boreal's own 866 from the app: nobody is dialled out. The staff leg goes
+      // straight into the phone menu when it connects (routes/webhooks.ts), so the access code keys reach the menu.
+      const { isMainLineNumber } = await import("../voice/mainLine.js");
+      const ownMenuLine = isMainLineNumber(toPstn);
+      const dialOnJoin = target.dialOnJoin === true || ownMenuLine;
       const calleePid = await addParticipantRow({
         conferenceId: conf.id,
         kind: "pstn",
@@ -569,7 +573,7 @@ router.post("/calls", auth, async (req: any, res) => {
         // BF_SERVER_CALLER_DISPLAY_v148 - was `?? toPstn`, which put a bare
         // E.164 string in the call UI whenever the caller did not supply a name.
         displayName: await resolveDisplayName(pool, toPstn, target.contactName),
-        ...(dialOnJoin ? { status: "pending_dial" } : {}),
+        ...(ownMenuLine ? { status: "own_menu_line" } : dialOnJoin ? { status: "pending_dial" } : {}),
       });
       if (dialOnJoin) {
         return res.json({
@@ -579,7 +583,7 @@ router.post("/calls", auth, async (req: any, res) => {
           callerParticipantId: callerPid,
           calleeParticipantId: calleePid,
           calleeCallSid: null,
-          dialOnJoin: true,
+          dialOnJoin: target.dialOnJoin === true,
         });
       }
       const calleeSid = await dialPstnIntoConference({

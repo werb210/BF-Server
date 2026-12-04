@@ -182,6 +182,20 @@ router.post("/twilio/voice/twiml", twilioWebhookValidation, safeHandler(async (r
         });
         if (callSid) await setParticipantCallSid(pid, callSid);
       }
+      // BF_SERVER_MEETING_DIAL_FIX_v1 - the staff member dialled Boreal's own 866 (to join a meeting by its access code):
+      // send their leg straight into the phone menu, so every key they press reaches the menu, instead of joining an
+      // outbound conference whose far end is our own menu (key presses do not cross a conference).
+      {
+        const { isMainLineNumber } = await import("../voice/mainLine.js");
+        if (isMainLineNumber(to)) {
+          await pool.query(`UPDATE conference_participants SET status = 'left' WHERE conference_id = $1`, [conf.id])
+            .catch((err: unknown) => console.warn("own_menu_line_participant_update_failed", { callSid, message: err instanceof Error ? err.message : String(err) }));
+          console.log(JSON.stringify({ event: "voice_twiml_own_menu_line", callSid: callSid || null, conferenceFriendly: sdkConfFriendly }));
+          const vown = new VoiceResponse();
+          vown.redirect({ method: "POST" }, `${getPublicBaseUrl()}/api/webhooks/twilio/reception/greeting`);
+          return res.send(vown.toString());
+        }
+      }
       const base = getPublicBaseUrl();
       const vrs = new VoiceResponse();
       console.log(JSON.stringify({
@@ -949,6 +963,14 @@ async function persistInboundSms(req: any): Promise<void> {
     sid,
   }));
 }
+
+// BF_SERVER_MEETING_DIAL_FIX_v1 - <Conference waitUrl> for meeting rooms. A person alone in a room used to hear only
+// music and hung up thinking the call had failed (Todd, Andrew and a lender each sat alone in the same room within two
+// minutes of each other on 2026-12-04). Now they are told they are the first one there and to stay on the line.
+router.post("/twilio/meeting-room-wait", twilioWebhookValidation, safeHandler(async (_req: any, res: any) => {
+  const { meetingRoomWaitTwiml } = await import("../services/meetingRooms.js");
+  res.type("text/xml").send(await meetingRoomWaitTwiml());
+}));
 
 // ── Inbound SMS webhook ───────────────────────────────────────────────────────
 // BF_SERVER_v786_ROOM_RECORDINGS - conference room status (start / end / join / leave), Twilio-signed.
