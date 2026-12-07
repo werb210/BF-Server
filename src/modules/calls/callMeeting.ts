@@ -10,6 +10,7 @@ import { pool } from "../../db.js";
 import { parseCallRef } from "./callRef.js";
 import { createCrmMeeting } from "../../services/crmMeetings/create.js";
 import { logWarnSwallowed } from "../../lib/logWarnSwallowed.js";
+import { ALBERTA_TZ } from "../../lib/albertaTime.js";
 
 export const MEETING_MODES = ["book", "log"] as const;
 
@@ -29,7 +30,7 @@ export function parseMeetingRequest(b: any, now: Date = new Date()): MeetingRequ
   return { mode, startAt, endAt: new Date(startAt.getTime() + minutes * 60_000), title, online: mode === "book" && b?.online !== false, notes };
 }
 
-const when = (d: Date) => d.toLocaleString("en-CA", { timeZone: "America/Edmonton", dateStyle: "medium", timeStyle: "short" }) + " MT";
+const when = (d: Date) => d.toLocaleString("en-CA", { timeZone: ALBERTA_TZ, dateStyle: "medium", timeStyle: "short" }) + " MT";
 
 export async function callMeetingHandler(req: any, res: Response) {
   const ref = parseCallRef(req.params.id);
