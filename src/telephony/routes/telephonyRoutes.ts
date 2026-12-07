@@ -14,6 +14,7 @@ import { describeCrmUpdate, safeDispositionCrmUpdate } from "../../modules/calls
 import { parseCallRef, callRefPredicate } from "../../modules/calls/callRef.js";
 import { logWarnSwallowed } from "../../lib/logWarnSwallowed.js"; // BF_SERVER_SILENT_QUERIES_v678
 import { replayKey } from "../../middleware/replayKey.js"; // BF_SERVER_v831_DIALER_POLISH
+import { callMeetingHandler } from "../../modules/calls/callMeeting.js"; // BF_SERVER_DIALER_MEETINGS_v1
 
 const router = express.Router();
 import { sharedTwilio } from "../../lib/sharedClients.js";
@@ -279,6 +280,9 @@ router.post("/calls/:id/disposition", auth, replayKey("disposition"), async (req
     });
   }
 });
+
+// BF_SERVER_DIALER_MEETINGS_v1 - book or log a meeting from the dialler after a call.
+router.post("/calls/:id/meeting", auth, replayKey("call_meeting"), safeHandler(callMeetingHandler));
 
 router.get("/call-status", auth, safeHandler(async (_req, res) => {
   const result = await pool.query(
