@@ -2,7 +2,8 @@ import { describe, it, expect } from "vitest";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
-const meetings = readFileSync(join(process.cwd(), "src/routes/crm/meetings.ts"), "utf8");
+// BF_SERVER_DIALER_MEETINGS_v1 - the create logic moved to services/crmMeetings/create.ts (shared with the dialler).
+const meetings = readFileSync(join(process.cwd(), "src/routes/crm/meetings.ts"), "utf8") + readFileSync(join(process.cwd(), "src/services/crmMeetings/create.ts"), "utf8");
 const migPath = join(process.cwd(), "migrations/2026_07_12_teams_meetings.sql");
 
 describe("BF_SERVER_TEAMS_MEETINGS_v1", () => {
