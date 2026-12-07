@@ -13,9 +13,20 @@ export const PROVIDER_OF: Record<Network, Provider> = { facebook: "meta", instag
 // BF_SERVER_v951_LINKEDIN_PROFILE_SCOPE - posting to a personal profile needs only "Share on LinkedIn", which any
 // LinkedIn app has. Company pages need LinkedIn's Community Management approval; asking for those permissions before
 // the app has them makes LinkedIn refuse the whole sign-in. They are requested only when LINKEDIN_COMPANY_PAGES=on.
+// BF_SERVER_LINKEDIN_PAGES_v1 - LinkedIn only grants the Community Management API (company pages) to an app that has no
+// other product, so that app cannot use "Sign In with LinkedIn" (openid profile). With company pages on, the profile is
+// read through r_basicprofile (part of Community Management) and /v2/me instead of /v2/userinfo.
+export function linkedinPagesOn(env: NodeJS.ProcessEnv = process.env): boolean {
+  return ["on", "true", "1", "yes"].includes(String(env.LINKEDIN_COMPANY_PAGES ?? "").trim().toLowerCase());
+}
 export function linkedinScopes(env: NodeJS.ProcessEnv = process.env): string {
-  const pages = ["on", "true", "1", "yes"].includes(String(env.LINKEDIN_COMPANY_PAGES ?? "").trim().toLowerCase());
-  return "openid profile w_member_social" + (pages ? " w_organization_social r_organization_social" : "");
+  return linkedinPagesOn(env)
+    ? "r_basicprofile w_member_social w_organization_social r_organization_social rw_organization_admin"
+    : "openid profile w_member_social";
+}
+/** LinkedIn retires each REST version about a year after release; 202405 stopped working in 2025. */
+export function linkedinVersion(env: NodeJS.ProcessEnv = process.env): string {
+  return String(env.LINKEDIN_API_VERSION || "202605").trim();
 }
 export const PROVIDERS: Provider[] = ["meta", "threads", "linkedin", "x", "google", "bluesky"];
 
@@ -95,17 +106,27 @@ export async function exchange(p: Exclude<Provider, "bluesky">, code: string, re
   }
   if (p === "linkedin") {
     const tok = await json(http, "https://www.linkedin.com/oauth/v2/accessToken", { method: "POST", headers: FORM, body: form({ grant_type: "authorization_code", code, redirect_uri: redirectUri, client_id: id(p), client_secret: secret(p) }) });
-    const me = await json(http, "https://api.linkedin.com/v2/userinfo", { headers: { Authorization: `Bearer ${tok.access_token}` } });
+    const auth = { Authorization: `Bearer ${tok.access_token}` };
+    let personId = ""; let personName = "LinkedIn profile";
+    if (linkedinPagesOn()) {
+      const me = await json(http, "https://api.linkedin.com/v2/me", { headers: auth });
+      personId = String(me.id ?? "");
+      personName = [me.localizedFirstName, me.localizedLastName].filter(Boolean).join(" ") || personName;
+    } else {
+      const me = await json(http, "https://api.linkedin.com/v2/userinfo", { headers: auth });
+      personId = String(me.sub ?? ""); personName = String(me.name ?? personName);
+    }
+    if (!personId) throw new Error("LinkedIn did not say whose account this is. Try Connect again.");
     const base = { access_token: tok.access_token, refresh_token: tok.refresh_token ?? null, expires_at: inSeconds(tok.expires_in) };
-    const out: NewAccount[] = [{ network: "linkedin", external_id: `urn:li:person:${me.sub}`, name: String(me.name ?? "LinkedIn profile"), ...base }];
+    const out: NewAccount[] = [{ network: "linkedin", external_id: `urn:li:person:${personId}`, name: personName, ...base }];
     // Company pages need LinkedIn's Community Management approval; without it this call is refused and only the profile is added.
     try {
-      const acl = await json(http, "https://api.linkedin.com/rest/organizationAcls?q=roleAssignee&role=ADMINISTRATOR&state=APPROVED", { headers: { Authorization: `Bearer ${tok.access_token}`, "LinkedIn-Version": "202405", "X-Restli-Protocol-Version": "2.0.0" } });
+      const acl = await json(http, "https://api.linkedin.com/rest/organizationAcls?q=roleAssignee&role=ADMINISTRATOR&state=APPROVED", { headers: { Authorization: `Bearer ${tok.access_token}`, "LinkedIn-Version": linkedinVersion(), "X-Restli-Protocol-Version": "2.0.0" } });
       for (const el of acl?.elements ?? []) {
         const org = String(el.organization ?? "");
         const orgId = org.split(":").pop();
         if (!orgId) continue;
-        const info = await json(http, `https://api.linkedin.com/rest/organizations/${orgId}`, { headers: { Authorization: `Bearer ${tok.access_token}`, "LinkedIn-Version": "202405" } });
+        const info = await json(http, `https://api.linkedin.com/rest/organizations/${orgId}`, { headers: { Authorization: `Bearer ${tok.access_token}`, "LinkedIn-Version": linkedinVersion() } });
         out.push({ network: "linkedin", external_id: org, name: `${info.localizedName ?? "Company page"} (page)`, ...base });
       }
     } catch (err) {
@@ -204,7 +225,7 @@ export async function publish(a: Live, post: PostInput, http: Http = defaultHttp
       return { external_id: String(r.id), url: null };
     }
     case "linkedin": {
-      const liHeaders = { Authorization: `Bearer ${t}`, "Content-Type": "application/json", "LinkedIn-Version": "202405", "X-Restli-Protocol-Version": "2.0.0" };
+      const liHeaders = { Authorization: `Bearer ${t}`, "Content-Type": "application/json", "LinkedIn-Version": linkedinVersion(), "X-Restli-Protocol-Version": "2.0.0" };
       let imageUrn: string | null = null;
       if (post.image) {
         const img = await fetchImage(http, post.image);
@@ -215,7 +236,7 @@ export async function publish(a: Live, post: PostInput, http: Http = defaultHttp
       }
       const res = await http("https://api.linkedin.com/rest/posts", {
         method: "POST",
-        headers: { Authorization: `Bearer ${t}`, "Content-Type": "application/json", "LinkedIn-Version": "202405", "X-Restli-Protocol-Version": "2.0.0" },
+        headers: { Authorization: `Bearer ${t}`, "Content-Type": "application/json", "LinkedIn-Version": linkedinVersion(), "X-Restli-Protocol-Version": "2.0.0" },
         body: JSON.stringify({
           author: a.external_id, commentary: imageUrn && post.link ? withLink(post) : post.text, visibility: "PUBLIC", lifecycleState: "PUBLISHED", isReshareDisabledByAuthor: false,
           distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] },

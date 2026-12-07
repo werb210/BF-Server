@@ -64,6 +64,26 @@ describe("publishing to each network", () => {
     expect(r.external_id).toBe("urn:li:share:7");
     expect(JSON.parse(String(calls[0].init?.body))).toMatchObject({ author: "urn:li:person:abc", content: { article: { source: "https://boreal.financial/x" } } });
   });
+  it("LinkedIn with company pages on reads the profile from /v2/me and lists the pages the person admins", async () => {
+    const saved = { p: process.env.LINKEDIN_COMPANY_PAGES, i: process.env.LINKEDIN_CLIENT_ID, s: process.env.LINKEDIN_CLIENT_SECRET };
+    process.env.LINKEDIN_COMPANY_PAGES = "on"; process.env.LINKEDIN_CLIENT_ID = "cid"; process.env.LINKEDIN_CLIENT_SECRET = "sec";
+    try {
+      const { http, calls } = fakeHttp([
+        [/oauth\/v2\/accessToken$/, () => ok({ access_token: "at", expires_in: 3600 })],
+        [/v2\/me$/, () => ok({ id: "p1", localizedFirstName: "Todd", localizedLastName: "W" })],
+        [/organizationAcls/, () => ok({ elements: [{ organization: "urn:li:organization:144243903" }] })],
+        [/rest\/organizations\/144243903$/, () => ok({ localizedName: "Boreal Financial" })],
+      ]);
+      const accts = await exchange("linkedin", "code", "https://cb", undefined, http);
+      expect(accts.map((a) => a.external_id)).toEqual(["urn:li:person:p1", "urn:li:organization:144243903"]);
+      expect(accts[0].name).toBe("Todd W");
+      expect(calls.some((c) => /userinfo/.test(c.url))).toBe(false);
+      const acl = calls.find((c) => /organizationAcls/.test(c.url))!;
+      expect((acl.init?.headers as Record<string, string>)["LinkedIn-Version"]).toBe("202605");
+    } finally {
+      for (const [k, v] of [["LINKEDIN_COMPANY_PAGES", saved.p], ["LINKEDIN_CLIENT_ID", saved.i], ["LINKEDIN_CLIENT_SECRET", saved.s]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    }
+  });
   it("Bluesky makes the link clickable", async () => {
     const { http, calls } = fakeHttp([[/createSession$/, () => ok({ accessJwt: "j", did: "did:plc:1", handle: "boreal.bsky.social" })], [/createRecord$/, () => ok({ uri: "at://did:plc:1/app.bsky.feed.post/3k" })]]);
     const r = await publish(live("bluesky", { meta: { handle: "boreal.bsky.social" } }), { text: "New post", link: "https://b.test", image: null }, http);
