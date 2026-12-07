@@ -1,3 +1,4 @@
+import { recordIntegrationError } from "../integrationErrors/record.js"; // BF_SERVER_INTEGRATION_ERRORS_v1
 // BF_SERVER_CRM_FLOWS_v1 - the outside world for email flows: sending through SendGrid, the collateral PDFs an email can
 // carry, and who has replied to the flow's reply-to mailbox (a staff mailbox, or a shared mailbox read by an Admin whose
 // Microsoft 365 is connected).
@@ -38,9 +39,13 @@ export async function sendFlowEmail(m: {
       signal: AbortSignal.timeout(30_000),
     });
     if (r.status === 202) return { ok: true, status: 202 };
-    return { ok: false, status: r.status, error: (await r.text().catch(() => "")).slice(0, 300) };
+    const error = (await r.text().catch(() => "")).slice(0, 300);
+    void recordIntegrationError({ service: "sendgrid", kind: "flow_send_failed", message: `SendGrid ${r.status}: ${error}`, target: m.to, context: { subject: m.subject, from: fromEmail } });
+    return { ok: false, status: r.status, error };
   } catch (err) {
-    return { ok: false, error: (err as Error)?.message ?? String(err) };
+    const error = (err as Error)?.message ?? String(err);
+    void recordIntegrationError({ service: "sendgrid", kind: "flow_send_failed", message: error, target: m.to, context: { subject: m.subject, from: fromEmail } });
+    return { ok: false, error };
   }
 }
 

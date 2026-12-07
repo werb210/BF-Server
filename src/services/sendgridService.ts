@@ -1,3 +1,4 @@
+import { recordIntegrationError } from "../integrationErrors/record.js"; // BF_SERVER_INTEGRATION_ERRORS_v1
 // BF_SERVER_SENDGRID_SERVICE_v1 - bulk marketing email via SendGrid v3.
 // Env-gated (SENDGRID_API_KEY + SENDGRID_FROM). Server-side merge of {{field}}
 // tokens; per-recipient custom_args.contact_id so the Event Webhook can map
@@ -35,8 +36,10 @@ export async function sendTransactional(opts: { to: string; subject: string; htm
     const resp = await fetch(SEND_URL, { method: "POST", headers: { Authorization: `Bearer ${process.env.SENDGRID_API_KEY}`, "Content-Type": "application/json" }, body: JSON.stringify(body), signal: ctl.signal });
     if (resp.status === 202) return { ok: true, status: 202 };
     const text = await resp.text().catch(() => "");
+    void recordIntegrationError({ service: "sendgrid", kind: "send_failed", message: `SendGrid ${resp.status}: ${text.slice(0, 300)}`, target: opts.to, context: { subject: opts.subject } });
     return { ok: false, status: resp.status, error: text.slice(0, 200) };
   } catch (e) {
+    void recordIntegrationError({ service: "sendgrid", kind: "send_failed", message: e instanceof Error ? e.message : String(e), target: opts.to, context: { subject: opts.subject } });
     return { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
   } finally { clearTimeout(timer); }
 }
@@ -61,8 +64,10 @@ export async function sendOne(opts: { to: string; subject: string; html: string;
     const resp = await fetch(SEND_URL, { method: "POST", headers: { Authorization: `Bearer ${process.env.SENDGRID_API_KEY}`, "Content-Type": "application/json" }, body: JSON.stringify(body), signal: ctl.signal });
     if (resp.status === 202) return { ok: true, status: 202 };
     const text = await resp.text().catch(() => "");
+    void recordIntegrationError({ service: "sendgrid", kind: "send_failed", message: `SendGrid ${resp.status}: ${text.slice(0, 300)}`, target: opts.to, context: { subject: opts.subject } });
     return { ok: false, status: resp.status, error: text.slice(0, 200) };
   } catch (e) {
+    void recordIntegrationError({ service: "sendgrid", kind: "send_failed", message: e instanceof Error ? e.message : String(e), target: opts.to, context: { subject: opts.subject } });
     return { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
   } finally { clearTimeout(timer); }
 }
