@@ -29,6 +29,7 @@ import communicationsRoutes from "./communications.js";
 import companiesRoutes from "./companies.js";
 import crmRoutes from "./crm.js";
 import lenderDirectoryRoutes from "./lenderDirectory.js"; // BF_SERVER_LENDER_DIRECTORY_v1
+import integrationErrorRoutes from "../integrationErrors/routes.js"; // BF_SERVER_INTEGRATION_ERRORS_v1
 import crmFlowRoutes from "../flows/flowRoutes.js"; // BF_SERVER_CRM_FLOWS_v1
 import crmEngagementRoutes from "../engagement/engagementRoutes.js"; // BF_SERVER_ENGAGEMENT_v1
 import crmViewRoutes from "../crmViews/viewRoutes.js"; // BF_SERVER_CRM_SAVED_VIEWS_v1
@@ -331,6 +332,7 @@ export const API_ROUTE_MOUNTS: ApiRouteMount[] = [
   { path: "/client/issues", router: clientIssuesRoutes },
   { path: "/admin", router: combinedAdminRoutes },
   { path: "/portal/errors", router: portalErrorsRoutes },
+  { path: "/integration-errors", router: integrationErrorRoutes }, // BF_SERVER_INTEGRATION_ERRORS_v1
   { path: "/communications", router: communicationsRoutes },
   { path: "/companies", router: companiesRoutes },
   { path: "/credit", router: creditRoutes },

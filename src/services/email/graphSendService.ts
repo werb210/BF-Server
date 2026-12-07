@@ -1,3 +1,4 @@
+import { recordIntegrationError } from "../../integrationErrors/record.js"; // BF_SERVER_INTEGRATION_ERRORS_v1
 export type GraphAttachment = { filename: string; contentType: string; content: Buffer };
 export type GraphSendInput = { to: string | string[]; cc?: string | string[]; bcc?: string | string[]; subject: string; bodyText: string; bodyHtml?: string; attachments?: GraphAttachment[]; sendAs?: string; signatureHtml?: string };
 export type GraphSendResult = { ok: true; messageId: string | null } | { ok: false; error: string; status?: number };
@@ -67,6 +68,7 @@ async function responseError(response: Response, prefix: string): Promise<GraphS
 export async function sendViaGraph(input: GraphSendInput): Promise<GraphSendResult> {
   const result = await sendViaGraphInner(input);
   if (result.ok) await recordGraphSendOnTimeline(input);
+  else void recordIntegrationError({ service: "microsoft", kind: "send_failed", message: result.error, target: asArray(input.to).join(", "), context: { subject: input.subject, status: result.status ?? null, sendAs: input.sendAs ?? null } });
   return result;
 }
 

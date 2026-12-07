@@ -1,3 +1,4 @@
+import { recordIntegrationError } from "../integrationErrors/record.js"; // BF_SERVER_INTEGRATION_ERRORS_v1
 // BF_SERVER_BLOCK_v201_SIGNNOW_REAL_BUILD_v1
 const BASE_URL = process.env.SIGNNOW_API_BASE_URL || "https://api.signnow.com";
 export class SignNowError extends Error { constructor(message: string, public readonly status?: number, public readonly body?: unknown) { super(message); this.name = "SignNowError"; } }
@@ -6,6 +7,7 @@ function getApiKey(): string { const k = (process.env.SIGNNOW_API_KEY ?? "").tri
 async function signnowFetch(path: string, init: RequestInit): Promise<unknown> {
   const apiKey = getApiKey(); const headers = new Headers(init.headers); headers.set("Authorization", `Bearer ${apiKey}`); if (!headers.has("Accept")) headers.set("Accept", "application/json");
   const res = await fetch(`${BASE_URL}${path}`, { ...init, headers }); const text = await res.text(); let body: unknown; try { body = text ? JSON.parse(text) : null; } catch { body = text; }
+  if (!res.ok) void recordIntegrationError({ service: "signnow", kind: "api_error", message: `SignNow ${init.method ?? "GET"} ${path} failed: ${res.status}`, context: { status: res.status, body: (typeof body === "string" ? body : JSON.stringify(body ?? "")).slice(0, 400) } });
   if (!res.ok) throw new SignNowError(`SignNow ${init.method ?? "GET"} ${path} failed: ${res.status} ${(typeof body === "string" ? body : JSON.stringify(body ?? "")).slice(0, 400)}`, res.status, body); return body;
 }
 export type UploadDocumentResult = { documentId: string };
