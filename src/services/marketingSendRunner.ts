@@ -35,6 +35,18 @@ export const EMAIL_BLAST_ELIGIBLE_SQL = `
       AND NOT EXISTS (SELECT 1 FROM email_suppressions us WHERE us.email = lower(btrim(c.email))
                        AND us.reason NOT IN ('unsubscribe', 'group_unsubscribe', 'sendgrid_unsubscribe'))`; // BF_SERVER_v958_MARKETING_CONTACTS; BF_SERVER_MARKETING_ONLY_UNSUBSCRIBES_v1 - never send to a bounced or spam-reported address
 
+// BF_SERVER_ED_CONTACTS_GUARD_v1 - the EllisDon / SLF contractor list (tag "Construction - SLF", plus its "- Large GC"
+// variant) is BF-branded construction outreach only, run through the five construction flows. A campaign blast must never
+// reach those contacts by accident (an empty include list means "everyone", and exclude boxes can be left unticked).
+// So they are always left out of a blast, unless the send itself names a Construction - SLF tag (single tag or include list).
+// The tag is matched case-insensitively with a hyphen or an en dash between the words (any one non-alphanumeric run, so no
+// multibyte literal in the SQL and no dependence on the database encoding).
+const ED_TAG_TEST = (col: string) => `(lower(${col}) ~ '^construction +[^a-z0-9 ]+ +slf')`;
+export const ED_CONTACTS_GUARD_SQL = (tagParam: string, includeParam: string) => `
+        AND (NOT EXISTS (SELECT 1 FROM unnest(COALESCE(c.tags,'{}')) edc(t) WHERE ${ED_TAG_TEST("edc.t")})
+             OR (${tagParam}::text IS NOT NULL AND ${ED_TAG_TEST(`${tagParam}::text`)})
+             OR (${includeParam}::text[] IS NOT NULL AND EXISTS (SELECT 1 FROM unnest(${includeParam}::text[]) edi(t) WHERE ${ED_TAG_TEST("edi.t")})))`;
+
 // BF_SERVER_v923_SKIP_TEXTED - "Skip contacts who got a marketing text in the last 7 days" on the Email tab.
 // true -> 7 days; a number of days (1-90) is also accepted.
 export function skipTextedDaysOf(v: unknown): number | null {
@@ -50,7 +62,7 @@ export async function countEmailRecipients(pool: Pool, silo: string, tag: string
       WHERE c.silo = $1 AND ${EMAIL_BLAST_ELIGIBLE_SQL}
         AND ($2::text IS NULL OR $2 = ANY(c.tags))
         AND ($3::text[] IS NULL OR COALESCE(c.tags,'{}') && $3)
-        AND ($4::text[] IS NULL OR NOT (COALESCE(c.tags,'{}') && $4))
+        AND ($4::text[] IS NULL OR NOT (COALESCE(c.tags,'{}') && $4))${ED_CONTACTS_GUARD_SQL("$2", "$3")}
         AND ($5::int IS NULL OR NOT EXISTS (
               SELECT 1 FROM sms_campaign_sends x
                WHERE x.contact_id = c.id AND x.message_sid IS NOT NULL
@@ -71,7 +83,7 @@ export async function emailRecipients(pool: Pool, job: EmailJob): Promise<EmailR
       WHERE c.silo = $1 AND ${EMAIL_BLAST_ELIGIBLE_SQL}
         AND ($2::text IS NULL OR $2 = ANY(c.tags))
         AND ($3::text[] IS NULL OR COALESCE(c.tags,'{}') && $3)
-        AND ($4::text[] IS NULL OR NOT (COALESCE(c.tags,'{}') && $4))
+        AND ($4::text[] IS NULL OR NOT (COALESCE(c.tags,'{}') && $4))${ED_CONTACTS_GUARD_SQL("$2", "$3")}
         AND ($5::int IS NULL OR NOT EXISTS (
               SELECT 1 FROM sms_campaign_sends x
                WHERE x.contact_id = c.id AND x.message_sid IS NOT NULL
