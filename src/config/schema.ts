@@ -105,6 +105,9 @@ export const EnvSchema = z
     AI_EMBEDDING_MODEL: z.string().min(1).optional(),
     OPENAI_OCR_MODEL: z.string().min(1).optional(),
     OPENAI_TTS_MODEL: z.string().min(1).optional(), // setting; read in lib/openaiAudioModels.ts (default gpt-4o-mini-tts)
+    AZURE_SPEECH_KEY: z.string().min(1).optional(), // BF_SERVER_TTS_RETIREMENT_v1 - Azure AI Speech (Maya's voice, phone lines)
+    AZURE_SPEECH_REGION: z.string().min(1).optional(), // e.g. canadacentral
+    AZURE_SPEECH_VOICE: z.string().min(1).optional(), // optional: one Azure voice for everything, e.g. en-US-AvaMultilingualNeural
     OPENAI_TRANSCRIBE_MODEL: z.string().min(1).optional(), // setting; read in lib/openaiAudioModels.ts (default gpt-4o-mini-transcribe)
     OCR_ENABLED: boolString.optional(),
     OCR_PROVIDER: z.string().min(1).optional(),
