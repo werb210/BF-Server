@@ -1,0 +1,173 @@
+// BF_SERVER_LINKEDIN_ADS_CONNECT_v1 - Connect LinkedIn Ads from the portal.
+//
+// LinkedIn approved app 264632498 for Lead Sync, Matched Audiences and the Conversions API. An Admin pastes the
+// app's Client ID and Secret in Settings > Your services; Connect LinkedIn Ads (Marketing > Ads > LinkedIn) then runs
+// LinkedIn's sign-in once and saves the refresh token (sealed, in vendor_keys) so the ads report, conversions, lead
+// sync and audiences all read it from LINKEDIN_ADS_REFRESH_TOKEN as before. Marketing-platform refresh tokens last a
+// year; the portal shows when it runs out so someone signs in again in time.
+//
+// Scopes: only the products the app has. Asking for one it lacks makes LinkedIn refuse the whole sign-in, so the
+// list can be changed with LINKEDIN_ADS_SCOPES (space or comma separated) once the Advertising API is approved.
+import { saveVendorKeys } from "../../integrations/vendorKeys.js";
+
+export const LI_TOKEN_URL = "https://www.linkedin.com/oauth/v2/accessToken";
+export const LI_AUTH_URL = "https://www.linkedin.com/oauth/v2/authorization";
+export const LI_REST = "https://api.linkedin.com/rest";
+
+export type Q = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> };
+export type Http = (url: string, init?: RequestInit) => Promise<Response>;
+export const defaultHttp: Http = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(30_000) });
+
+const envv = (k: string, env: NodeJS.ProcessEnv = process.env) => String(env[k] ?? "").trim();
+
+/** Lead Sync, Conversions API, Matched Audiences (the three products LinkedIn granted on 2026-12-08). */
+export const DEFAULT_ADS_SCOPES = ["r_marketing_leadgen_automation", "rw_conversions", "rw_dmp_segments"];
+
+export function adsScopes(env: NodeJS.ProcessEnv = process.env): string[] {
+  const raw = envv("LINKEDIN_ADS_SCOPES", env);
+  const list = raw ? raw.split(/[\s,]+/).filter(Boolean) : DEFAULT_ADS_SCOPES;
+  return Array.from(new Set(list));
+}
+
+export function liVersion(env: NodeJS.ProcessEnv = process.env): string {
+  return envv("LINKEDIN_API_VERSION", env) || "202605";
+}
+
+export function adsAppConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(envv("LINKEDIN_ADS_CLIENT_ID", env) && envv("LINKEDIN_ADS_CLIENT_SECRET", env));
+}
+export function adsConnected(env: NodeJS.ProcessEnv = process.env): boolean {
+  return adsAppConfigured(env) && Boolean(envv("LINKEDIN_ADS_REFRESH_TOKEN", env));
+}
+export function adsAccountId(env: NodeJS.ProcessEnv = process.env): string {
+  return envv("LINKEDIN_ADS_ACCOUNT_ID", env).replace(/[^0-9]/g, "");
+}
+export const accountUrn = (id: string) => `urn:li:sponsoredAccount:${id}`;
+
+export function serverBase(env: NodeJS.ProcessEnv = process.env): string {
+  return (envv("PUBLIC_BASE_URL", env) || envv("SERVER_URL", env) || "https://server.boreal.financial").replace(/\/+$/, "");
+}
+export function portalBase(env: NodeJS.ProcessEnv = process.env): string {
+  return (envv("PORTAL_URL", env) || "https://staff.boreal.financial").replace(/\/+$/, "");
+}
+/** The address to add under Authorized redirect URLs in the LinkedIn app's Auth tab. */
+export function adsRedirectUri(env: NodeJS.ProcessEnv = process.env): string {
+  return `${serverBase(env)}/api/linkedin-ads/callback`;
+}
+
+export function adsConnectUrl(state: string, env: NodeJS.ProcessEnv = process.env): string {
+  const q = new URLSearchParams({
+    response_type: "code",
+    client_id: envv("LINKEDIN_ADS_CLIENT_ID", env),
+    redirect_uri: adsRedirectUri(env),
+    state,
+    scope: adsScopes(env).join(" "),
+  });
+  return `${LI_AUTH_URL}?${q}`;
+}
+
+async function readJson(res: Response): Promise<any> {
+  const text = await res.text();
+  let body: any = {};
+  try { body = text ? JSON.parse(text) : {}; } catch { body = { raw: text.slice(0, 300) }; }
+  if (!res.ok) {
+    const msg = body?.error_description ?? body?.message ?? (typeof body?.error === "string" ? body.error : "") ?? "";
+    throw Object.assign(new Error(String(msg || `HTTP ${res.status}`).slice(0, 300)), { status: res.status });
+  }
+  return body;
+}
+
+let tokenCache: { refresh: string; token: string; expiresAt: number } | null = null;
+export function resetLinkedInTokenCacheForTests(): void { tokenCache = null; }
+
+/** A fresh access token from the saved refresh token (cached until a minute before it expires). */
+export async function liAccessToken(http: Http = defaultHttp, env: NodeJS.ProcessEnv = process.env): Promise<string> {
+  const refresh = envv("LINKEDIN_ADS_REFRESH_TOKEN", env);
+  if (!refresh) throw new Error("linkedin_ads_not_connected");
+  if (tokenCache && tokenCache.refresh === refresh && tokenCache.expiresAt > Date.now() + 60_000) return tokenCache.token;
+  const body = new URLSearchParams({
+    grant_type: "refresh_token",
+    refresh_token: refresh,
+    client_id: envv("LINKEDIN_ADS_CLIENT_ID", env),
+    client_secret: envv("LINKEDIN_ADS_CLIENT_SECRET", env),
+  });
+  const j = await readJson(await http(LI_TOKEN_URL, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body }));
+  const token = String(j.access_token ?? "");
+  if (!token) throw new Error("linkedin_ads_token_empty");
+  tokenCache = { refresh, token, expiresAt: Date.now() + Number(j.expires_in ?? 3600) * 1000 };
+  return token;
+}
+
+/** One call to LinkedIn's versioned REST API. `path` starts with "/". Returns the parsed body and the response. */
+export async function liRest(path: string, init: RequestInit & { restliMethod?: string } = {}, http: Http = defaultHttp): Promise<{ body: any; res: Response }> {
+  const token = await liAccessToken(http);
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+    "Linkedin-Version": liVersion(),
+    "X-Restli-Protocol-Version": "2.0.0",
+    ...(init.body ? { "Content-Type": "application/json" } : {}),
+    ...(init.restliMethod ? { "X-RestLi-Method": init.restliMethod } : {}),
+    ...((init.headers as Record<string, string>) ?? {}),
+  };
+  const { restliMethod: _m, ...rest } = init;
+  const res = await http(`${LI_REST}${path}`, { ...rest, headers });
+  const body = await readJson(res);
+  return { body, res };
+}
+
+export type AdAccount = { id: string; name: string | null; role: string | null };
+
+/** Ad accounts the signed-in member can use. Needs r_ads, which the app may not have yet: empty on any refusal. */
+export async function discoverAdAccounts(http: Http = defaultHttp): Promise<AdAccount[]> {
+  try {
+    const { body } = await liRest("/adAccountUsers?q=authenticatedUser", {}, http);
+    const out: AdAccount[] = [];
+    for (const el of body?.elements ?? []) {
+      const id = String(el?.account ?? "").replace(/^urn:li:sponsoredAccount:/, "").replace(/[^0-9]/g, "");
+      if (id) out.push({ id, name: null, role: el?.role ? String(el.role) : null });
+    }
+    return out;
+  } catch (err) {
+    console.info("[linkedin_ads] ad accounts not readable with this app's scopes", { message: (err as Error)?.message });
+    return [];
+  }
+}
+
+/** Finishes the sign-in: saves the refresh token, fills in the ad account when exactly one is visible. */
+export async function finishAdsConnect(db: Q, code: string, userId: string | null, http: Http = defaultHttp): Promise<{ accounts: AdAccount[]; accountId: string; scopes: string }> {
+  const body = new URLSearchParams({
+    grant_type: "authorization_code",
+    code,
+    redirect_uri: adsRedirectUri(),
+    client_id: envv("LINKEDIN_ADS_CLIENT_ID"),
+    client_secret: envv("LINKEDIN_ADS_CLIENT_SECRET"),
+  });
+  const tok = await readJson(await http(LI_TOKEN_URL, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body }));
+  const refresh = String(tok.refresh_token ?? "");
+  if (!refresh) throw new Error("LinkedIn did not give a refresh token. The app needs an approved Marketing product (Lead Sync, Matched Audiences or Conversions).");
+  const scopes = String(tok.scope ?? adsScopes().join(" "));
+  const refreshExpiresAt = Number(tok.refresh_token_expires_in) > 0 ? new Date(Date.now() + Number(tok.refresh_token_expires_in) * 1000) : null;
+  await saveVendorKeys(db, { LINKEDIN_ADS_REFRESH_TOKEN: refresh }, userId);
+  tokenCache = { refresh, token: String(tok.access_token ?? ""), expiresAt: Date.now() + Number(tok.expires_in ?? 3600) * 1000 };
+
+  const accounts = await discoverAdAccounts(http);
+  let accountId = adsAccountId();
+  if (!accountId && accounts.length === 1) {
+    accountId = accounts[0]!.id;
+    await saveVendorKeys(db, { LINKEDIN_ADS_ACCOUNT_ID: accountId }, userId);
+  }
+  await db.query(
+    `INSERT INTO linkedin_ads_connection (id, connected_by, connected_at, scopes, refresh_expires_at, accounts, updated_at)
+     VALUES (1, $1::uuid, now(), $2, $3, $4::jsonb, now())
+     ON CONFLICT (id) DO UPDATE SET connected_by = EXCLUDED.connected_by, connected_at = now(), scopes = EXCLUDED.scopes,
+       refresh_expires_at = EXCLUDED.refresh_expires_at, accounts = EXCLUDED.accounts, updated_at = now()`,
+    [userId, scopes, refreshExpiresAt ? refreshExpiresAt.toISOString() : null, JSON.stringify(accounts)],
+  );
+  return { accounts, accountId, scopes };
+}
+
+export async function disconnectAds(db: Q, userId: string | null): Promise<void> {
+  await saveVendorKeys(db, { LINKEDIN_ADS_REFRESH_TOKEN: null }, userId);
+  tokenCache = null;
+  await db.query(`UPDATE linkedin_ads_connection SET connected_at = NULL, refresh_expires_at = NULL, updated_at = now() WHERE id = 1`);
+}
