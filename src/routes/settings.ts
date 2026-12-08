@@ -283,12 +283,14 @@ router.put("/maya-config", requireAdminWrite, safeHandler(async (req: any, res: 
   respondOk(res, { ok: true, updated });
 }));
 
-// MAYA_TTS — speak text in Maya's configured voice (default nova) via OpenAI TTS.
+// MAYA_TTS — speak text in Maya's configured voice (default nova) via lib/speech.ts (Azure AI Speech, then OpenAI).
 router.post("/maya-tts", safeHandler(async (req: any, res: any) => {
   const text = typeof req.body?.text === "string" ? req.body.text.trim().slice(0, 4000) : "";
   if (!text) return res.status(400).json({ error: { code: "validation_error", message: "text required" } });
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) return res.status(503).json({ ok: false, error: "openai_not_configured" });
+  // BF_SERVER_TTS_RETIREMENT_v1 - either Azure AI Speech or OpenAI can speak.
+  if (!process.env.OPENAI_API_KEY && !(process.env.AZURE_SPEECH_KEY && process.env.AZURE_SPEECH_REGION)) {
+    return res.status(503).json({ ok: false, error: "speech_not_configured" });
+  }
   const ALLOWED_VOICES = new Set(["alloy", "echo", "fable", "onyx", "nova", "shimmer"]);
   let voice = "nova";
   try {
@@ -301,14 +303,13 @@ router.post("/maya-tts", safeHandler(async (req: any, res: any) => {
     /* fall back to nova */
   }
   try {
-    const OpenAI = (await import("openai")).default;
-    const client = sharedOpenAI(apiKey);
-    // BF_SERVER_v817_AUDIO_MODELS - model from OPENAI_TTS_MODEL, falling back to tts-1.
-    const { ttsModel, LEGACY_TTS_MODEL, withAudioModelFallback } = await import("../lib/openaiAudioModels.js");
-    const speech = await withAudioModelFallback(ttsModel(), LEGACY_TTS_MODEL,
-      (model) => client.audio.speech.create({ model, voice: voice as any, input: text }), "maya_tts");
-    const buf = Buffer.from(await speech.arrayBuffer());
-    res.setHeader("Content-Type", "audio/mpeg");
+    // BF_SERVER_TTS_RETIREMENT_v1 - Azure AI Speech when set up, then OpenAI (retiring Jan 6 2027). 503 when neither
+    // answers; the portal then speaks with the browser's own voice.
+    const { synthesizeSpeech } = await import("../lib/speech.js");
+    const speech = await synthesizeSpeech(text, voice, "maya_tts");
+    if (!speech) return res.status(503).json({ ok: false, error: "speech_unavailable" });
+    const buf = speech.audio;
+    res.setHeader("Content-Type", speech.contentType);
     res.setHeader("Content-Length", String(buf.length));
     return res.end(buf);
   } catch (e: any) {
