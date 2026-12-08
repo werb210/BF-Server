@@ -20,3 +20,11 @@ describe("LinkedIn sign-in permissions", () => {
     expect(linkedinVersion({ LINKEDIN_API_VERSION: "202611" })).toBe("202611");
   });
 });
+
+// BF_SERVER_LINKEDIN_SOCIAL_SAME_APP_v1
+describe("social posting through the LinkedIn Ads app", () => {
+  it("turns company pages on when the ads app is the only LinkedIn app set", () => {
+    expect(linkedinScopes({ LINKEDIN_ADS_CLIENT_ID: "a", LINKEDIN_ADS_CLIENT_SECRET: "b" })).toContain("w_organization_social");
+    expect(linkedinScopes({ LINKEDIN_ADS_CLIENT_ID: "a", LINKEDIN_ADS_CLIENT_SECRET: "b", LINKEDIN_CLIENT_ID: "x" })).toBe("openid profile w_member_social");
+  });
+});
