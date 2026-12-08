@@ -39,8 +39,8 @@ const LEAD = (id: string, email = "Jane@Acme.com") => ({
 });
 
 describe("LinkedIn Ads connect", () => {
-  it("asks only for the three approved products unless told otherwise", () => {
-    expect(adsScopes()).toEqual(["r_marketing_leadgen_automation", "rw_conversions", "rw_dmp_segments"]);
+  it("asks for the approved products' scopes unless told otherwise", () => {
+    expect(adsScopes()).toEqual(["r_marketing_leadgen_automation", "rw_conversions", "rw_dmp_segments", "r_ads", "r_ads_reporting", "rw_ads"]);
     process.env.LINKEDIN_ADS_SCOPES = "r_ads, rw_conversions";
     expect(adsScopes()).toEqual(["r_ads", "rw_conversions"]);
     const url = new URL(adsConnectUrl("st"));

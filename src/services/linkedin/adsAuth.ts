@@ -20,8 +20,10 @@ export const defaultHttp: Http = (url, init) => fetch(url, { ...init, signal: Ab
 
 const envv = (k: string, env: NodeJS.ProcessEnv = process.env) => String(env[k] ?? "").trim();
 
-/** Lead Sync, Conversions API, Matched Audiences (the three products LinkedIn granted on 2026-12-08). */
-export const DEFAULT_ADS_SCOPES = ["r_marketing_leadgen_automation", "rw_conversions", "rw_dmp_segments"];
+/** Lead Sync, Conversions API, Matched Audiences and the Advertising API: the scopes app 264632498 ("Boreal Portal
+ *  Pages") lists on its Auth tab (checked 2026-12-08). r_ads lets Connect find the ad account; r_ads_reporting feeds
+ *  the spend report. */
+export const DEFAULT_ADS_SCOPES = ["r_marketing_leadgen_automation", "rw_conversions", "rw_dmp_segments", "r_ads", "r_ads_reporting", "rw_ads"];
 
 export function adsScopes(env: NodeJS.ProcessEnv = process.env): string[] {
   const raw = envv("LINKEDIN_ADS_SCOPES", env);
