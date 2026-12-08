@@ -18,6 +18,13 @@ export const VENDOR_KEYS: readonly VendorKeyDef[] = [
   { key: "IPINFO_TOKEN", service: "ip", label: "ipinfo token", secret: true },
   { key: "CORPORATIONS_CANADA_API_KEY", service: "registry", label: "Corporations Canada API key", secret: true },
   { key: "OPENAI_ADS_API_KEY", service: "chatgpt_ads", label: "ChatGPT Ads (OpenAI Ads Manager) API key", secret: true, hint: "Ads Manager > Settings > API keys. An OpenAI developer-platform key does not work here." }, // BF_SERVER_v913_CHATGPT_ADS
+  // BF_SERVER_LINKEDIN_ADS_CONNECT_v1 - the LinkedIn Ads app (Lead Sync, Matched Audiences, Conversions). The refresh
+  // token is written by Connect LinkedIn Ads (Marketing > Ads > LinkedIn), never pasted.
+  { key: "LINKEDIN_ADS_CLIENT_ID", service: "linkedin_ads", label: "LinkedIn Ads app Client ID", secret: false, hint: "LinkedIn Developer Portal > your ads app > Auth > Client ID." },
+  { key: "LINKEDIN_ADS_CLIENT_SECRET", service: "linkedin_ads", label: "LinkedIn Ads app Client Secret", secret: true, hint: "LinkedIn Developer Portal > your ads app > Auth > Primary Client Secret." },
+  { key: "LINKEDIN_ADS_ACCOUNT_ID", service: "linkedin_ads", label: "LinkedIn ad account number", secret: false, hint: "Filled in by Connect LinkedIn Ads when it can see your ad account; otherwise the number in Campaign Manager's address bar." },
+  { key: "LINKEDIN_CONVERSION_URN", service: "linkedin_ads", label: "LinkedIn conversion rule ID (funded deal)", secret: false, hint: "Campaign Manager > Analyze > Conversion tracking > your Funded Deal rule's ID." },
+  { key: "LINKEDIN_ADS_REFRESH_TOKEN", service: "linkedin_ads", label: "LinkedIn Ads sign-in (saved by Connect)", secret: true, hint: "Set by Connect LinkedIn Ads. Leave it alone; clear it to disconnect." },
 ];
 export const VENDOR_KEY_NAMES: ReadonlySet<string> = new Set(VENDOR_KEYS.map((d) => d.key));
 
@@ -25,6 +32,7 @@ export const VENDOR_SERVICES = [
   { id: "id", name: "ID checks (Entrust Identity Verification, formerly Onfido)", signup: "https://www.entrust.com/products/identity-verification", what: "Applicants photograph their ID and take a selfie; Entrust checks them. Without it, ID checks go to manual review." },
   { id: "ip", name: "IP location and VPN (ipinfo)", signup: "https://ipinfo.io/signup", what: "Adds VPN, proxy and Tor flags. Without it, the free check still gives the country and data-centre networks." },
   { id: "chatgpt_ads", name: "ChatGPT Ads (OpenAI Ads Manager)", signup: "https://ads.openai.com", what: "Shows ChatGPT ad campaigns, spend, clicks and conversions on Marketing > Ads > ChatGPT, with pause and resume. Without it, the ChatGPT tab asks for the key." }, // BF_SERVER_v913_CHATGPT_ADS
+  { id: "linkedin_ads", name: "LinkedIn Ads (Lead Sync, Matched Audiences, Conversions)", signup: "https://www.linkedin.com/developers/apps", what: "Brings LinkedIn lead-form leads into the CRM, sends client lists to LinkedIn as audiences, and reports funded deals back to LinkedIn. Paste the app's Client ID and Secret here, then use Connect LinkedIn Ads on Marketing > Ads > LinkedIn." }, // BF_SERVER_LINKEDIN_ADS_CONNECT_v1
   { id: "registry", name: "Corporations Canada (federal business registry)", signup: "https://api.ised-isde.canada.ca/", what: "Confirms a federally registered business exists and is active. Without it, the registry check is skipped." },
 ];
 
@@ -121,7 +129,7 @@ export async function saveVendorKeys(db: Q, changes: Record<string, unknown>, us
     if (!VENDOR_KEY_NAMES.has(name)) throw new VendorKeyError(`unknown_key:${name}`);
     if (fromAzure.has(name)) throw new VendorKeyError("set_in_azure");
     const v = raw === null || raw === undefined ? "" : String(raw).trim();
-    if (v.length > 500) throw new VendorKeyError(`too_long:${name}`);
+    if (v.length > (name === "LINKEDIN_ADS_REFRESH_TOKEN" ? 4000 : 500)) throw new VendorKeyError(`too_long:${name}`);
     if (name === "ONFIDO_REGION" && v && !["ca", "us", "eu"].includes(v.toLowerCase())) throw new VendorKeyError("bad_region");
     if (!v) { await db.query(`DELETE FROM vendor_keys WHERE key = $1`, [name]); continue; }
     if (!k) throw new VendorKeyError("no_encryption_key");

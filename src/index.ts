@@ -483,6 +483,10 @@ export async function start(): Promise<void> {
     catch (err) { console.error("[startup] mail-reply worker failed to start:", err); }
 
     // BF_SERVER_AD_CONVERSION_WORKER_v1 - upload offline conversions to Google Ads.
+    const { startLinkedInWorker } = await import("./workers/linkedInWorker.js"); // BF_SERVER_LINKEDIN_LEAD_SYNC_v1
+    await workerStagger();
+    try { const w = startLinkedInWorker(pool); workerStops.push(w.stop); console.log("[startup] linkedin worker started"); }
+    catch (err) { console.error("[startup] linkedin worker failed to start:", err); }
     const { startAdConversionWorker } = await import("./workers/adConversionWorker.js");
     await workerStagger();
     try { const w = startAdConversionWorker(pool); workerStops.push(w.stop); console.log("[startup] ad-conversion worker started"); }

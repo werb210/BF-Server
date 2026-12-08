@@ -230,6 +230,7 @@ export const EnvSchema = z
     LINKEDIN_ADS_REFRESH_TOKEN: z.string().optional(), // credential (secret); read in services/linkedInAdsConversions.ts
     LINKEDIN_API_VERSION: z.string().optional(), // setting; read in services/linkedInAdsConversions.ts
     LINKEDIN_CONVERSION_URN: z.string().optional(), // setting; read in services/linkedInAdsConversions.ts
+    LINKEDIN_ADS_SCOPES: z.string().optional(), // setting; read in services/linkedInAdsAuth.ts (BF_SERVER_LINKEDIN_ADS_CONNECT_v1)
     MAYA_FALLBACK_SMS_NUMBERS: z.string().optional(), // phone number(s), E.164; read in services/notifications/staffSms.ts
     MAYA_RATE_LIMIT_IN_TESTS: z.string().optional(), // number; read in routes/maya.ts
     MSAL_CLIENT_ID: z.string().optional(), // identifier; read in modules/o365/graphClient.ts
