@@ -16,8 +16,14 @@ export const PROVIDER_OF: Record<Network, Provider> = { facebook: "meta", instag
 // BF_SERVER_LINKEDIN_PAGES_v1 - LinkedIn only grants the Community Management API (company pages) to an app that has no
 // other product, so that app cannot use "Sign In with LinkedIn" (openid profile). With company pages on, the profile is
 // read through r_basicprofile (part of Community Management) and /v2/me instead of /v2/userinfo.
+// BF_SERVER_LINKEDIN_SOCIAL_SAME_APP_v1 (Todd 2026-12-08) - social posting uses the LinkedIn Ads app ("Boreal Portal
+// Pages", 264632498) when no separate LINKEDIN_CLIENT_ID is set. That app has Share on LinkedIn and Community
+// Management, so personal posts and company-page posts both work, and company pages are on with it.
+export function linkedinUsesAdsApp(env: NodeJS.ProcessEnv = process.env): boolean {
+  return !String(env.LINKEDIN_CLIENT_ID ?? "").trim() && !!String(env.LINKEDIN_ADS_CLIENT_ID ?? "").trim() && !!String(env.LINKEDIN_ADS_CLIENT_SECRET ?? "").trim();
+}
 export function linkedinPagesOn(env: NodeJS.ProcessEnv = process.env): boolean {
-  return ["on", "true", "1", "yes"].includes(String(env.LINKEDIN_COMPANY_PAGES ?? "").trim().toLowerCase());
+  return ["on", "true", "1", "yes"].includes(String(env.LINKEDIN_COMPANY_PAGES ?? "").trim().toLowerCase()) || linkedinUsesAdsApp(env);
 }
 export function linkedinScopes(env: NodeJS.ProcessEnv = process.env): string {
   return linkedinPagesOn(env)
@@ -38,10 +44,12 @@ const CREDS: Record<Exclude<Provider, "bluesky">, [string, string]> = {
   x: ["X_CLIENT_ID", "X_CLIENT_SECRET"],
   google: ["GOOGLE_BUSINESS_CLIENT_ID", "GOOGLE_BUSINESS_CLIENT_SECRET"],
 };
-export function providerSettings(p: Provider): string[] { return p === "bluesky" ? [] : CREDS[p]; }
-export function providerConfigured(p: Provider): boolean { return p === "bluesky" || CREDS[p].every((k) => env(k)); }
-const id = (p: Exclude<Provider, "bluesky">) => env(CREDS[p][0]);
-const secret = (p: Exclude<Provider, "bluesky">) => env(CREDS[p][1]);
+const credsOf = (p: Exclude<Provider, "bluesky">): [string, string] =>
+  (p === "linkedin" && linkedinUsesAdsApp() ? ["LINKEDIN_ADS_CLIENT_ID", "LINKEDIN_ADS_CLIENT_SECRET"] : CREDS[p]);
+export function providerSettings(p: Provider): string[] { return p === "bluesky" ? [] : credsOf(p); }
+export function providerConfigured(p: Provider): boolean { return p === "bluesky" || credsOf(p).every((k) => env(k)); }
+const id = (p: Exclude<Provider, "bluesky">) => env(credsOf(p)[0]);
+const secret = (p: Exclude<Provider, "bluesky">) => env(credsOf(p)[1]);
 
 export type Http = (url: string, init?: RequestInit) => Promise<Response>;
 export const defaultHttp: Http = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(20_000) });

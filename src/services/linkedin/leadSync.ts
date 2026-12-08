@@ -164,7 +164,26 @@ export type LeadSyncDeps = {
   now?: Date;
   rotate?: (contactId: string, silo: string) => Promise<string | null>;
   emitCreated?: (contactId: string, silo: string) => void;
+  forwardToBi?: (db: Q, leadId: string, eventId: string, person: Record<string, string | null>) => Promise<void>;
 };
+
+/** BF_SERVER_LINKEDIN_EVENTS_v1 - a registrant for an event published from a BI marketing event joins that event. */
+async function forwardRegistrationToBi(db: Q, leadId: string, eventId: string, person: Record<string, string | null>): Promise<void> {
+  try {
+    const { signServiceToken } = await import("../../auth/serviceTokens.js");
+    const base = String(process.env.BI_SERVER_URL || "https://bi-server-cse0apamgkheb9d5.canadacentral-01.azurewebsites.net").replace(/\/+$/, "");
+    const r = await fetch(`${base}/api/v1/bi/marketing-events/linkedin-registrations/from-bf`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${signServiceToken("bi-server", { source: "bf-server" })}` },
+      body: JSON.stringify({ linkedin_event_id: eventId, person }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!r.ok) { console.warn("[linkedin_leads] BI did not take the registration", { status: r.status, leadId }); return; }
+    await db.query(`UPDATE linkedin_leads SET bi_forwarded_at = now() WHERE id = $1`, [leadId]);
+  } catch (err) {
+    console.warn("[linkedin_leads] BI registration forward failed", { leadId, message: (err as Error)?.message });
+  }
+}
 
 async function defaultRotate(db: Q, contactId: string, silo: string): Promise<string | null> {
   const { assignRotatingOwner, rotationSilo } = await import("../../leads/leadRotation.js");
@@ -179,53 +198,76 @@ function defaultEmit(contactId: string, silo: string): void {
 const PAGE = 100;
 const MAX_PAGES = 20;
 
+// BF_SERVER_LINKEDIN_EVENTS_v1 - where leads come from: the ad account's lead forms, and each company page's event
+// registrations and page lead forms. Each source is read on its own, so one refusal does not stop the others.
+export type LeadSource = { owner: string; leadType: "SPONSORED" | "EVENT" | "COMPANY" };
+export function leadSources(accountId: string, organizationIds: string[]): LeadSource[] {
+  const out: LeadSource[] = [];
+  if (accountId) out.push({ owner: `(sponsoredAccount:${encodeURIComponent(accountUrn(accountId))})`, leadType: "SPONSORED" });
+  for (const id of organizationIds) {
+    const owner = `(organization:${encodeURIComponent(`urn:li:organization:${id}`)})`;
+    out.push({ owner, leadType: "EVENT" }, { owner, leadType: "COMPANY" });
+  }
+  return out;
+}
+
 export async function syncLinkedInLeads(deps: LeadSyncDeps): Promise<LeadSyncResult> {
   const { db } = deps;
   const http = deps.http ?? defaultHttp;
   const now = deps.now ?? new Date();
   const result: LeadSyncResult = { configured: false, fetched: 0, added: 0, contactsCreated: 0, skipped: 0, failed: 0 };
+  if (!adsConnected()) return result;
   const account = adsAccountId();
-  if (!adsConnected() || !account) return result;
+  const conn = await db.query(`SELECT organizations FROM linkedin_ads_connection WHERE id = 1`);
+  const orgIds = (Array.isArray(conn.rows[0]?.organizations) ? conn.rows[0].organizations : []).map((o: any) => String(o?.id ?? "")).filter((x: string) => /^\d+$/.test(x));
+  const sources = leadSources(account, orgIds);
+  if (!sources.length) return result;
   result.configured = true;
-  try {
-    const last = await db.query(`SELECT max(submitted_at) AS at FROM linkedin_leads`);
-    const lastAt = last.rows[0]?.at ? new Date(last.rows[0].at).getTime() : 0;
-    // Overlap an hour so a lead LinkedIn files a little late is not missed; known ids are skipped.
-    const start = lastAt ? lastAt - 3_600_000 : now.getTime() - 30 * 86_400_000;
-    const owner = `(sponsoredAccount:${encodeURIComponent(accountUrn(account))})`;
-    for (let page = 0; page < MAX_PAGES; page++) {
-      const path = `/leadFormResponses?q=owner&owner=${owner}&leadType=(leadType:SPONSORED)&limitedToTestLeads=false`
-        + `&submittedAtTimeRange=(start:${start},end:${now.getTime()})&start=${page * PAGE}&count=${PAGE}`;
-      const { body } = await liRest(path, {}, http);
-      const elements: any[] = Array.isArray(body?.elements) ? body.elements : [];
-      result.fetched += elements.length;
-      for (const el of elements) {
-        try {
-          if (await handleLead(deps, http, now, el, result)) result.added++;
-        } catch (err) {
-          result.failed++;
-          console.warn("[linkedin_leads] lead failed", { id: String(el?.id ?? ""), message: (err as Error)?.message });
+  const errors: string[] = [];
+  const last = await db.query(`SELECT max(submitted_at) AS at FROM linkedin_leads`);
+  const lastAt = last.rows[0]?.at ? new Date(last.rows[0].at).getTime() : 0;
+  // Overlap an hour so a lead LinkedIn files a little late is not missed; known ids are skipped.
+  const start = lastAt ? lastAt - 3_600_000 : now.getTime() - 30 * 86_400_000;
+  for (const src of sources) {
+    try {
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const path = `/leadFormResponses?q=owner&owner=${src.owner}&leadType=(leadType:${src.leadType})&limitedToTestLeads=false`
+          + `&submittedAtTimeRange=(start:${start},end:${now.getTime()})&start=${page * PAGE}&count=${PAGE}`;
+        const { body } = await liRest(path, {}, http);
+        const elements: any[] = Array.isArray(body?.elements) ? body.elements : [];
+        result.fetched += elements.length;
+        for (const el of elements) {
+          try {
+            if (await handleLead(deps, http, now, el, result, src.leadType)) result.added++;
+          } catch (err) {
+            result.failed++;
+            console.warn("[linkedin_leads] lead failed", { id: String(el?.id ?? ""), message: (err as Error)?.message });
+          }
         }
+        if (elements.length < PAGE) break;
       }
-      if (elements.length < PAGE) break;
+    } catch (err) {
+      const msg = `${src.leadType}: ${String((err as Error)?.message ?? err)}`.slice(0, 200);
+      errors.push(msg);
+      console.warn("[linkedin_leads] source failed", { leadType: src.leadType, message: msg });
     }
-    await db.query(
-      `INSERT INTO linkedin_ads_connection (id, last_lead_sync_at, last_lead_sync_error, updated_at) VALUES (1, now(), NULL, now())
-       ON CONFLICT (id) DO UPDATE SET last_lead_sync_at = now(), last_lead_sync_error = NULL, updated_at = now()`,
-    );
-  } catch (err) {
-    result.error = String((err as Error)?.message ?? err).slice(0, 300);
-    console.warn("[linkedin_leads] sync failed", { message: result.error });
-    await db.query(
-      `INSERT INTO linkedin_ads_connection (id, last_lead_sync_error, updated_at) VALUES (1, $1, now())
-       ON CONFLICT (id) DO UPDATE SET last_lead_sync_error = $1, updated_at = now()`,
-      [result.error],
-    ).catch((e: unknown) => console.warn("[linkedin_leads] could not record the sync error", { message: (e as Error)?.message }));
   }
+  if (errors.length) result.error = errors.join("; ").slice(0, 300);
+  await db.query(
+    `INSERT INTO linkedin_ads_connection (id, last_lead_sync_at, last_lead_sync_error, updated_at) VALUES (1, now(), $1, now())
+     ON CONFLICT (id) DO UPDATE SET last_lead_sync_at = now(), last_lead_sync_error = $1, updated_at = now()`,
+    [result.error ?? null],
+  ).catch((e: unknown) => console.warn("[linkedin_leads] could not record the sync", { message: (e as Error)?.message }));
   return result;
 }
 
-async function handleLead(deps: LeadSyncDeps, http: Http, now: Date, el: any, result: LeadSyncResult): Promise<boolean> {
+/** The LinkedIn event a registration belongs to, from the response's associated entity. */
+export function eventIdOf(el: any): string | null {
+  const m = /urn:li:event:(\d+)/.exec(JSON.stringify(el?.associatedEntity ?? el?.associatedEntityUrn ?? ""));
+  return m ? m[1]! : null;
+}
+
+async function handleLead(deps: LeadSyncDeps, http: Http, now: Date, el: any, result: LeadSyncResult, leadType: string = "SPONSORED"): Promise<boolean> {
   const { db } = deps;
   const id = String(el?.id ?? "");
   if (!id || el?.testLead === true) { result.skipped++; return false; }
@@ -233,15 +275,23 @@ async function handleLead(deps: LeadSyncDeps, http: Http, now: Date, el: any, re
   if (done.rows[0]?.contact_id) { result.skipped++; return false; }
   const urn = parseFormUrn(el?.versionedLeadGenFormUrn);
   const form = urn ? await formFor(db, http, urn.formId, urn.version) : { name: "LinkedIn lead form", silo: "BF", questions: [] };
+  // BF_SERVER_LINKEDIN_EVENTS_v1 - a registration for an event created from the portal takes that event's silo.
+  const eventId = leadType === "EVENT" ? eventIdOf(el) : null;
+  let biEventId: string | null = null;
+  if (eventId) {
+    const ev = await db.query(`SELECT silo, bi_event_id::text AS bi_event_id, name FROM linkedin_events WHERE event_id = $1`, [eventId]);
+    if (ev.rows[0]) { form.silo = normSilo(ev.rows[0].silo); form.name = `LinkedIn event: ${ev.rows[0].name}`; biEventId = ev.rows[0].bi_event_id ?? null; }
+  }
   const { fields, answers } = parseAnswers(el, form.questions);
   const name = [fields.first_name, fields.last_name].filter(Boolean).join(" ").trim();
   const submittedAt = Number(el?.submittedAt) > 0 ? new Date(Number(el.submittedAt)) : now;
   await db.query(
-    `INSERT INTO linkedin_leads (id, form_id, form_name, submitted_at, silo, name, email, phone, company, job_title, answers)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)
+    `INSERT INTO linkedin_leads (id, form_id, form_name, submitted_at, silo, name, email, phone, company, job_title, answers, lead_type, event_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13)
      ON CONFLICT (id) DO NOTHING`,
-    [id, urn?.formId ?? null, form.name, submittedAt.toISOString(), form.silo, name || null, fields.email ?? null, fields.phone ?? null, fields.company ?? null, fields.job_title ?? null, JSON.stringify(answers)],
+    [id, urn?.formId ?? null, form.name, submittedAt.toISOString(), form.silo, name || null, fields.email ?? null, fields.phone ?? null, fields.company ?? null, fields.job_title ?? null, JSON.stringify(answers), leadType, eventId],
   );
+  if (biEventId && eventId) await (deps.forwardToBi ?? forwardRegistrationToBi)(db, id, eventId, { full_name: name || null, email: fields.email ?? null, phone: fields.phone ?? null, company: fields.company ?? null, title: fields.job_title ?? null });
   const contact = await upsertLeadContact(db, form.silo, fields);
   if (!contact) {
     // No email or phone came back (a form without either): keep the lead for the portal list, no contact.

@@ -23,7 +23,10 @@ const envv = (k: string, env: NodeJS.ProcessEnv = process.env) => String(env[k] 
 /** Lead Sync, Conversions API, Matched Audiences and the Advertising API: the scopes app 264632498 ("Boreal Portal
  *  Pages") lists on its Auth tab (checked 2026-12-08). r_ads lets Connect find the ad account; r_ads_reporting feeds
  *  the spend report. */
-export const DEFAULT_ADS_SCOPES = ["r_marketing_leadgen_automation", "rw_conversions", "rw_dmp_segments", "r_ads", "r_ads_reporting", "rw_ads"];
+export const DEFAULT_ADS_SCOPES = ["r_marketing_leadgen_automation", "rw_conversions", "rw_dmp_segments", "r_ads", "r_ads_reporting", "rw_ads",
+  // BF_SERVER_LINKEDIN_EVENTS_v1 - the company pages this member runs (event and page lead forms), and creating and
+  // posting LinkedIn events as the page.
+  "r_organization_admin", "rw_events", "r_events", "w_organization_social"];
 
 export function adsScopes(env: NodeJS.ProcessEnv = process.env): string[] {
   const raw = envv("LINKEDIN_ADS_SCOPES", env);
@@ -135,6 +138,42 @@ export async function discoverAdAccounts(http: Http = defaultHttp): Promise<AdAc
   }
 }
 
+export type LinkedInOrganization = { id: string; name: string | null };
+
+/** Company pages the signed-in member administers (r_organization_admin). Empty on any refusal. */
+export async function discoverOrganizations(http: Http = defaultHttp): Promise<LinkedInOrganization[]> {
+  try {
+    const { body } = await liRest("/organizationAcls?q=roleAssignee&role=ADMINISTRATOR&state=APPROVED", {}, http);
+    const out: LinkedInOrganization[] = [];
+    for (const el of body?.elements ?? []) {
+      const id = String(el?.organization ?? el?.organizationTarget ?? "").replace(/^urn:li:organization:/, "").replace(/[^0-9]/g, "");
+      if (!id || out.some((o) => o.id === id)) continue;
+      let name: string | null = null;
+      try {
+        const { body: org } = await liRest(`/organizations/${id}`, {}, http);
+        name = org?.localizedName ? String(org.localizedName) : null;
+      } catch (err) {
+        console.info("[linkedin_ads] organization name not readable", { id, message: (err as Error)?.message });
+      }
+      out.push({ id, name });
+    }
+    return out;
+  } catch (err) {
+    console.info("[linkedin_ads] company pages not readable with this app's scopes", { message: (err as Error)?.message });
+    return [];
+  }
+}
+
+export async function refreshOrganizations(db: Q, http: Http = defaultHttp): Promise<LinkedInOrganization[]> {
+  const orgs = await discoverOrganizations(http);
+  await db.query(
+    `INSERT INTO linkedin_ads_connection (id, organizations, updated_at) VALUES (1, $1::jsonb, now())
+     ON CONFLICT (id) DO UPDATE SET organizations = EXCLUDED.organizations, updated_at = now()`,
+    [JSON.stringify(orgs)],
+  );
+  return orgs;
+}
+
 /** Finishes the sign-in: saves the refresh token, fills in the ad account when exactly one is visible. */
 export async function finishAdsConnect(db: Q, code: string, userId: string | null, http: Http = defaultHttp): Promise<{ accounts: AdAccount[]; accountId: string; scopes: string }> {
   const body = new URLSearchParams({
@@ -158,12 +197,13 @@ export async function finishAdsConnect(db: Q, code: string, userId: string | nul
     accountId = accounts[0]!.id;
     await saveVendorKeys(db, { LINKEDIN_ADS_ACCOUNT_ID: accountId }, userId);
   }
+  const organizations = await discoverOrganizations(http);
   await db.query(
-    `INSERT INTO linkedin_ads_connection (id, connected_by, connected_at, scopes, refresh_expires_at, accounts, updated_at)
-     VALUES (1, $1::uuid, now(), $2, $3, $4::jsonb, now())
+    `INSERT INTO linkedin_ads_connection (id, connected_by, connected_at, scopes, refresh_expires_at, accounts, organizations, updated_at)
+     VALUES (1, $1::uuid, now(), $2, $3, $4::jsonb, $5::jsonb, now())
      ON CONFLICT (id) DO UPDATE SET connected_by = EXCLUDED.connected_by, connected_at = now(), scopes = EXCLUDED.scopes,
-       refresh_expires_at = EXCLUDED.refresh_expires_at, accounts = EXCLUDED.accounts, updated_at = now()`,
-    [userId, scopes, refreshExpiresAt ? refreshExpiresAt.toISOString() : null, JSON.stringify(accounts)],
+       refresh_expires_at = EXCLUDED.refresh_expires_at, accounts = EXCLUDED.accounts, organizations = EXCLUDED.organizations, updated_at = now()`,
+    [userId, scopes, refreshExpiresAt ? refreshExpiresAt.toISOString() : null, JSON.stringify(accounts), JSON.stringify(organizations)],
   );
   return { accounts, accountId, scopes };
 }

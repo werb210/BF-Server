@@ -40,7 +40,7 @@ const LEAD = (id: string, email = "Jane@Acme.com") => ({
 
 describe("LinkedIn Ads connect", () => {
   it("asks for the approved products' scopes unless told otherwise", () => {
-    expect(adsScopes()).toEqual(["r_marketing_leadgen_automation", "rw_conversions", "rw_dmp_segments", "r_ads", "r_ads_reporting", "rw_ads"]);
+    expect(adsScopes()).toEqual(["r_marketing_leadgen_automation", "rw_conversions", "rw_dmp_segments", "r_ads", "r_ads_reporting", "rw_ads", "r_organization_admin", "rw_events", "r_events", "w_organization_social"]);
     process.env.LINKEDIN_ADS_SCOPES = "r_ads, rw_conversions";
     expect(adsScopes()).toEqual(["r_ads", "rw_conversions"]);
     const url = new URL(adsConnectUrl("st"));
@@ -175,5 +175,44 @@ describe("Matched Audiences push", () => {
     const second = await pushLinkedInAudience({ db: db as any, http: http as any, sleep: async () => {}, hashes: async () => [h("b"), h("c")] }, "BF", "seed", {});
     expect(second).toMatchObject({ created: false, added: 1, removed: 1 });
     expect(sent).toEqual([{ action: "ADD", n: 2 }, { action: "ADD", n: 1 }, { action: "REMOVE", n: 1 }]);
+  });
+});
+
+// BF_SERVER_LINKEDIN_EVENTS_v1
+import { eventIdOf, leadSources } from "../leadSync.js";
+import { createLinkedInEvent, eventBody, privacyUrlFor } from "../events.js";
+
+describe("LinkedIn events and page leads", () => {
+  it("reads ads, event registrations and page forms, one source each", () => {
+    const s = leadSources("5551234", ["77"]);
+    expect(s.map((x) => x.leadType)).toEqual(["SPONSORED", "EVENT", "COMPANY"]);
+    expect(s[1]!.owner).toBe("(organization:urn%3Ali%3Aorganization%3A77)");
+    expect(leadSources("", ["77"]).map((x) => x.leadType)).toEqual(["EVENT", "COMPANY"]);
+    expect(eventIdOf({ associatedEntity: { event: "urn:li:event:7123" } })).toBe("7123");
+  });
+
+  it("builds an in-person event with the silo's privacy policy on the registration form", () => {
+    const b = eventBody({ organizationId: "77", name: "PGI lunch", startsAt: new Date("2027-03-14T18:00:00Z"), endsAt: new Date("2027-03-14T20:00:00Z"), format: "in_person", address: { city: "Austin", country: "us" }, silo: "BI" }) as any;
+    expect(b.organizer).toBe("urn:li:organization:77");
+    expect(b.type.inPerson.address).toEqual({ city: "Austin", country: "US" });
+    expect(b.leadGenFormSpec.privacyPolicyUrl).toBe(privacyUrlFor("BI"));
+  });
+
+  it("creates the event, posts it on the page and remembers it", async () => {
+    process.env.LINKEDIN_ADS_REFRESH_TOKEN = "rt";
+    const calls: string[] = [];
+    const http = async (url: string) => {
+      calls.push(url);
+      if (url.includes("oauth/v2/accessToken")) return json({ access_token: "at", expires_in: 5000 });
+      if (url.endsWith("/rest/events")) return json({ id: "7123456" }, 201);
+      if (url.endsWith("/rest/posts")) return new Response(null, { status: 201 });
+      throw new Error("unexpected " + url);
+    };
+    const saved: unknown[][] = [];
+    const db = { async query(_sql: string, p: unknown[] = []) { saved.push(p); return { rows: [] }; } };
+    const out = await createLinkedInEvent(db as any, { organizationId: "77", name: "PGI lunch", startsAt: new Date(Date.now() + 86_400_000), endsAt: new Date(Date.now() + 90_000_000), format: "online", url: "https://zoom.us/j/1", silo: "BI", biEventId: "11111111-1111-4111-8111-111111111111" }, http as any);
+    expect(out).toMatchObject({ event_id: "7123456", url: "https://www.linkedin.com/events/7123456/", posted: true });
+    expect(calls.filter((u) => u.includes("/rest/")).map((u) => u.split("/rest")[1])).toEqual(["/events", "/posts"]);
+    expect(saved[0]).toContain("11111111-1111-4111-8111-111111111111");
   });
 });
