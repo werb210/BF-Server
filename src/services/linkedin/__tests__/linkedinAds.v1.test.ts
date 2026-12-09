@@ -40,7 +40,7 @@ const LEAD = (id: string, email = "Jane@Acme.com") => ({
 
 describe("LinkedIn Ads connect", () => {
   it("asks for the approved products' scopes unless told otherwise", () => {
-    expect(adsScopes()).toEqual(["r_marketing_leadgen_automation", "rw_conversions", "rw_dmp_segments", "r_ads", "r_ads_reporting", "rw_ads", "r_organization_admin", "rw_events", "r_events", "w_organization_social"]);
+    expect(adsScopes()).toEqual(["r_marketing_leadgen_automation", "rw_conversions", "rw_dmp_segments", "r_ads", "r_ads_reporting", "rw_ads", "r_organization_admin", "rw_events", "r_events", "w_organization_social", "r_basicprofile", "w_member_social", "r_organization_social", "rw_organization_admin"]);
     process.env.LINKEDIN_ADS_SCOPES = "r_ads, rw_conversions";
     expect(adsScopes()).toEqual(["r_ads", "rw_conversions"]);
     const url = new URL(adsConnectUrl("st"));
@@ -50,10 +50,12 @@ describe("LinkedIn Ads connect", () => {
 
   it("saves the refresh token and the only ad account it can see", async () => {
     const saved = new Map<string, { key: string; value_enc: string; key_name: string }>();
+    let socialUpdated = false;
     const db = { async query(sql: string, p: unknown[] = []) {
       if (/INSERT INTO vendor_keys/.test(sql)) { saved.set(String(p[0]), { key: String(p[0]), value_enc: String(p[1]), key_name: String(p[2]) }); return { rows: [] }; }
       if (/FROM vendor_keys/.test(sql)) return { rows: [...saved.values()] };
       if (/linkedin_ads_connection/.test(sql)) return { rows: [] };
+      if (/UPDATE social_accounts/.test(sql)) { socialUpdated = true; return { rows: [] }; } // BF_SERVER_LINKEDIN_ONE_TOKEN_v1
       throw new Error("unexpected sql " + sql);
     } };
     const http = async (url: string) => {
@@ -65,6 +67,7 @@ describe("LinkedIn Ads connect", () => {
     expect(out.accountId).toBe("5551234");
     expect(saved.has("LINKEDIN_ADS_REFRESH_TOKEN")).toBe(true);
     expect(saved.has("LINKEDIN_ADS_ACCOUNT_ID")).toBe(true);
+    expect(socialUpdated).toBe(true); // the same sign-in replaces the social-posting one
   });
 });
 

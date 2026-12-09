@@ -20,7 +20,9 @@ import { CAPABILITIES } from "../auth/capabilities.js";
 import { resolveSiloFromRequest } from "../middleware/silo.js";
 import { safeHandler } from "../middleware/safeHandler.js";
 import { socialCryptoReady } from "../social/crypto.js";
-import { NETWORKS, NETWORK_LABEL, PROVIDERS, PROVIDER_OF, authorizeUrl, blueskyAccount, exchange, pkcePair, providerConfigured, providerSettings, type Provider } from "../social/networks.js";
+import { linkedinUsesAdsApp, NETWORKS, NETWORK_LABEL, PROVIDERS, PROVIDER_OF, authorizeUrl, blueskyAccount, exchange, pkcePair, providerConfigured, providerSettings, type Provider } from "../social/networks.js";
+import { saveVendorKeys } from "../integrations/vendorKeys.js"; // BF_SERVER_LINKEDIN_ONE_TOKEN_v1
+import { forgetLinkedInAccessToken } from "../services/linkedin/adsAuth.js";
 import { cancelPost, createPost, listAccounts, listPosts, publishPost, removeAccount, saveAccounts } from "../social/service.js";
 
 const router = Router();
@@ -43,6 +45,9 @@ router.get("/callback/:provider", safeHandler(async (req: any, res: any) => {
   try {
     const accounts = await exchange(p, String(req.query.code ?? ""), redirectUri(p), st.v);
     await saveAccounts(pool as any, st.silo, accounts, st.uid);
+    // BF_SERVER_LINKEDIN_ONE_TOKEN_v1 - on the shared app, this sign-in also becomes the Ads / Lead Sync sign-in.
+    const liRefresh = p === "linkedin" && linkedinUsesAdsApp() ? accounts.find((a) => a.refresh_token)?.refresh_token : null;
+    if (liRefresh) { await saveVendorKeys(pool as any, { LINKEDIN_ADS_REFRESH_TOKEN: liRefresh }, st.uid); forgetLinkedInAccessToken(); }
     return res.redirect(back("connected"));
   } catch (err) {
     console.warn("[social] connect failed", { provider: p, message: err instanceof Error ? err.message : String(err) });
