@@ -20,7 +20,7 @@ router.use(requireAuth);
 
 router.get("/queue", requireCapability([CAPABILITIES.CRM_READ]), safeHandler(async (req: any, res: any) => {
   const silo = resolveSiloFromRequest(req);
-  const data = await dailyQueue(pool as any, { silo, userId: userIdOf(req), limit: Number(req.query.limit) || undefined });
+  const data = await dailyQueue(pool as any, { silo, userId: userIdOf(req), limit: Number(req.query.limit) || undefined, noEmail: req.query.no_email === "1" });
   res.json({ ok: true, data });
 }));
 

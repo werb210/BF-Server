@@ -57,7 +57,7 @@ export async function invitesThisWeek(db: Db, userId: string | null): Promise<nu
 }
 
 /** Today's list: contacts not yet invited, skipped or connected, best first. */
-export async function dailyQueue(db: Db, opts: { silo: string; userId: string | null; limit?: number }) {
+export async function dailyQueue(db: Db, opts: { silo: string; userId: string | null; limit?: number; noEmail?: boolean }) {
   const daily = Math.max(1, Math.min(25, Math.floor(Number(opts.limit) || DEFAULT_DAILY)));
   const week = await invitesThisWeek(db, opts.userId);
   const left = Math.max(0, WEEKLY_INVITE_LIMIT - week);
@@ -71,10 +71,11 @@ export async function dailyQueue(db: Db, opts: { silo: string; userId: string | 
   const remaining = (await db.query(
     `SELECT count(*)::int AS n FROM contacts c
       WHERE c.silo = $1 AND c.merged_into_id IS NULL AND c.linkedin_status IS NULL
-        AND coalesce(nullif(btrim(c.name), ''), nullif(btrim(concat_ws(' ', c.first_name, c.last_name)), '')) IS NOT NULL`,
-    [opts.silo],
+        AND coalesce(nullif(btrim(c.name), ''), nullif(btrim(concat_ws(' ', c.first_name, c.last_name)), '')) IS NOT NULL
+        AND ($2::boolean = false OR coalesce(btrim(c.email), '') = '') -- BF_SERVER_LINKEDIN_COMPANY_AUDIENCE_v1: "no email only"`,
+    [opts.silo, opts.noEmail === true],
   )).rows[0]?.n ?? 0;
-  if (take === 0) return { items: [], invitedToday: Number(today), invitedThisWeek: week, weeklyLimit: WEEKLY_INVITE_LIMIT, daily, remaining: Number(remaining) };
+  if (take === 0) return { items: [], invitedToday: Number(today), invitedThisWeek: week, weeklyLimit: WEEKLY_INVITE_LIMIT, daily, remaining: Number(remaining), noEmail: opts.noEmail === true };
   const { rows } = await db.query(
     `SELECT c.id, coalesce(nullif(btrim(c.name), ''), btrim(concat_ws(' ', c.first_name, c.last_name))) AS name,
             c.first_name, c.last_name, c.company_name, c.job_title, c.email, c.linkedin_url,
@@ -87,9 +88,10 @@ export async function dailyQueue(db: Db, opts: { silo: string; userId: string | 
        FROM contacts c
       WHERE c.silo = $1 AND c.merged_into_id IS NULL AND c.linkedin_status IS NULL
         AND coalesce(nullif(btrim(c.name), ''), nullif(btrim(concat_ws(' ', c.first_name, c.last_name)), '')) IS NOT NULL
+        AND ($3::boolean = false OR coalesce(btrim(c.email), '') = '') -- BF_SERVER_LINKEDIN_COMPANY_AUDIENCE_v1: "no email only"
       ORDER BY rank, (c.linkedin_url IS NULL), c.updated_at DESC NULLS LAST
       LIMIT $2`,
-    [opts.silo, take],
+    [opts.silo, take, opts.noEmail === true],
   );
   const wording = await connectWording(db, opts.silo);
   const me = await myName(db, opts.userId);
@@ -98,7 +100,7 @@ export async function dailyQueue(db: Db, opts: { silo: string; userId: string | 
     id: r.id, name: r.name, company_name: r.company_name ?? null, job_title: r.job_title ?? null, email: r.email ?? null,
     linkedin_url: normalizeLinkedInUrl(r.linkedin_url), open_url: openUrlFor(r), reason: REASONS[Number(r.rank)] ?? "Contact",
   }));
-  return { items, invitedToday: Number(today), invitedThisWeek: week, weeklyLimit: WEEKLY_INVITE_LIMIT, daily, remaining: Number(remaining) };
+  return { items, invitedToday: Number(today), invitedThisWeek: week, weeklyLimit: WEEKLY_INVITE_LIMIT, daily, remaining: Number(remaining), noEmail: opts.noEmail === true };
 }
 
 /** Record where a contact stands. status null puts the contact back on the list. */
