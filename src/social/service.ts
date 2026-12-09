@@ -4,10 +4,10 @@ import { defaultHttp, publish, refreshIfNeeded, type Http, type Live, type Netwo
 
 export type Q = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[]; rowCount?: number | null }> };
 export type AccountRow = { id: string; network: Network; name: string; status: string; last_error: string | null; expires_at: string | null; created_at: string };
-export type PostRow = { id: string; body: string; link_url: string | null; image_url: string | null; account_ids: string[]; scheduled_at: string | null; status: string; results: Record<string, any>; created_at: string; published_at: string | null };
+export type PostRow = { id: string; body: string; link_url: string | null; image_url: string | null; account_ids: string[]; scheduled_at: string | null; status: string; results: Record<string, any>; created_at: string; published_at: string | null; reshare_of?: string | null };
 
 const ACCOUNT_COLS = "id::text AS id, network, name, status, last_error, expires_at, created_at";
-const POST_COLS = "id::text AS id, body, link_url, image_url, account_ids::text[] AS account_ids, scheduled_at, status, results, created_at, published_at";
+const POST_COLS = "id::text AS id, body, link_url, image_url, account_ids::text[] AS account_ids, scheduled_at, status, results, created_at, published_at, reshare_of";
 
 export async function listAccounts(q: Q, silo: string): Promise<AccountRow[]> {
   return (await q.query(`SELECT ${ACCOUNT_COLS} FROM social_accounts WHERE silo = $1 ORDER BY network, name`, [silo])).rows;
@@ -35,13 +35,13 @@ export async function listPosts(q: Q, silo: string, limit = 100): Promise<PostRo
   return (await q.query(`SELECT ${POST_COLS} FROM social_posts WHERE silo = $1 ORDER BY COALESCE(scheduled_at, created_at) DESC LIMIT $2`, [silo, limit])).rows;
 }
 
-export async function createPost(q: Q, silo: string, p: { body: string; link_url: string | null; image_url: string | null; account_ids: string[]; scheduled_at: Date | null }, userId: string | null): Promise<PostRow> {
+export async function createPost(q: Q, silo: string, p: { body: string; link_url: string | null; image_url: string | null; account_ids: string[]; scheduled_at: Date | null; reshare_of?: string | null }, userId: string | null): Promise<PostRow> {
   const owned = (await q.query(`SELECT id::text AS id FROM social_accounts WHERE silo = $1 AND id::text = ANY($2::text[])`, [silo, p.account_ids])).rows.map((r) => r.id);
   if (!owned.length) throw Object.assign(new Error("Choose at least one connected account."), { status: 400 });
   return (await q.query(
-    `INSERT INTO social_posts (silo, body, link_url, image_url, account_ids, scheduled_at, status, created_by)
-     VALUES ($1,$2,$3,$4,$5::uuid[],$6,$7,$8) RETURNING ${POST_COLS}`,
-    [silo, p.body, p.link_url, p.image_url, owned, p.scheduled_at, p.scheduled_at ? "scheduled" : "publishing", userId],
+    `INSERT INTO social_posts (silo, body, link_url, image_url, account_ids, scheduled_at, status, created_by, reshare_of)
+     VALUES ($1,$2,$3,$4,$5::uuid[],$6,$7,$8,$9) RETURNING ${POST_COLS}`,
+    [silo, p.body, p.link_url, p.image_url, owned, p.scheduled_at, p.scheduled_at ? "scheduled" : "publishing", userId, p.reshare_of ?? null],
   )).rows[0];
 }
 
@@ -85,7 +85,7 @@ export async function publishPost(q: Q, postId: string, http: Http = defaultHttp
           [a.id, seal(fresh.access_token), seal(fresh.refresh_token ?? null), fresh.expires_at ?? null]);
       }
       if (post.image_url && !image) throw new Error("The picture could not be read from storage.");
-      const r = await publish(live, { text: post.body, link: post.link_url, image }, http);
+      const r = await publish(live, { text: post.body, link: post.link_url, image, reshareOf: post.reshare_of ?? null }, http);
       results[accId] = { ok: true, network: a.network, name: a.name, external_id: r.external_id, url: r.url, ...(r.note ? { note: r.note } : {}) };
       await q.query(`UPDATE social_accounts SET status = 'connected', last_error = NULL WHERE id::text = $1`, [a.id]);
     } catch (err) {

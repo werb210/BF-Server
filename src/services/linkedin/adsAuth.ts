@@ -197,12 +197,19 @@ export async function finishAdsConnect(db: Q, code: string, userId: string | nul
   const refreshExpiresAt = Number(tok.refresh_token_expires_in) > 0 ? new Date(Date.now() + Number(tok.refresh_token_expires_in) * 1000) : null;
   await saveVendorKeys(db, { LINKEDIN_ADS_REFRESH_TOKEN: refresh }, userId);
   tokenCache = { refresh, token: String(tok.access_token ?? ""), expiresAt: Date.now() + Number(tok.expires_in ?? 3600) * 1000 };
-  // BF_SERVER_LINKEDIN_ONE_TOKEN_v1 - the same sign-in replaces the social-posting one (LinkedIn just retired it).
+  // BF_SERVER_LINKEDIN_MORE_v1 - whose sign-in this is (so another staff member's own profile is never overwritten).
+  let memberUrn: string | null = null;
+  try {
+    const me = await readJson(await http("https://api.linkedin.com/v2/me", { headers: { Authorization: `Bearer ${String(tok.access_token ?? "")}` } }));
+    memberUrn = me?.id ? `urn:li:person:${String(me.id)}` : null;
+  } catch (err) { console.info("[linkedin_ads] member id not readable", { message: (err as Error)?.message }); }
+  // BF_SERVER_LINKEDIN_ONE_TOKEN_v1 - the same sign-in replaces the social-posting one (LinkedIn just retired it):
+  // this member's own profile and the company pages, never another staff member's profile.
   if (linkedinUsesAdsApp()) {
     await db.query(
       `UPDATE social_accounts SET access_token_enc = $1, refresh_token_enc = $2, expires_at = $3, status = 'connected', last_error = NULL, updated_at = now()
-        WHERE network = 'linkedin'`,
-      [seal(String(tok.access_token ?? "")), seal(refresh), Number(tok.expires_in) > 0 ? new Date(Date.now() + Number(tok.expires_in) * 1000).toISOString() : null],
+        WHERE network = 'linkedin' AND (external_id LIKE 'urn:li:organization:%' OR ($4::text IS NOT NULL AND external_id = $4))`,
+      [seal(String(tok.access_token ?? "")), seal(refresh), Number(tok.expires_in) > 0 ? new Date(Date.now() + Number(tok.expires_in) * 1000).toISOString() : null, memberUrn],
     );
   }
 
@@ -214,11 +221,12 @@ export async function finishAdsConnect(db: Q, code: string, userId: string | nul
   }
   const organizations = await discoverOrganizations(http);
   await db.query(
-    `INSERT INTO linkedin_ads_connection (id, connected_by, connected_at, scopes, refresh_expires_at, accounts, organizations, updated_at)
-     VALUES (1, $1::uuid, now(), $2, $3, $4::jsonb, $5::jsonb, now())
+    `INSERT INTO linkedin_ads_connection (id, connected_by, connected_at, scopes, refresh_expires_at, accounts, organizations, member_urn, updated_at)
+     VALUES (1, $1::uuid, now(), $2, $3, $4::jsonb, $5::jsonb, $6, now())
      ON CONFLICT (id) DO UPDATE SET connected_by = EXCLUDED.connected_by, connected_at = now(), scopes = EXCLUDED.scopes,
-       refresh_expires_at = EXCLUDED.refresh_expires_at, accounts = EXCLUDED.accounts, organizations = EXCLUDED.organizations, updated_at = now()`,
-    [userId, scopes, refreshExpiresAt ? refreshExpiresAt.toISOString() : null, JSON.stringify(accounts), JSON.stringify(organizations)],
+       refresh_expires_at = EXCLUDED.refresh_expires_at, accounts = EXCLUDED.accounts, organizations = EXCLUDED.organizations,
+       member_urn = COALESCE(EXCLUDED.member_urn, linkedin_ads_connection.member_urn), updated_at = now()`,
+    [userId, scopes, refreshExpiresAt ? refreshExpiresAt.toISOString() : null, JSON.stringify(accounts), JSON.stringify(organizations), memberUrn],
   );
   return { accounts, accountId, scopes };
 }

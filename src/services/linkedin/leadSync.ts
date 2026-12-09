@@ -13,6 +13,7 @@ import { createContact } from "../contacts.js";
 import { findOrCreateCompanyByNameAndSilo } from "../companies.js";
 import { FALLBACK_USER_SQL } from "../../modules/automation/automationContext.js";
 import { dueTodayAlberta } from "../../leads/mayaLeadFollowUp.js";
+import { formFollowUp, rotateFormOwner, runLeadFollowUp, type FollowUpDeps } from "./leadFollowUp.js"; // BF_SERVER_LINKEDIN_MORE_v1
 import { accountUrn, adsAccountId, adsConnected, defaultHttp, liRest, type Http, type Q } from "./adsAuth.js";
 
 export type LeadField = "email" | "first_name" | "last_name" | "phone" | "company" | "job_title" | "city" | "state" | "country";
@@ -165,6 +166,7 @@ export type LeadSyncDeps = {
   rotate?: (contactId: string, silo: string) => Promise<string | null>;
   emitCreated?: (contactId: string, silo: string) => void;
   forwardToBi?: (db: Q, leadId: string, eventId: string, person: Record<string, string | null>) => Promise<void>;
+  followUp?: FollowUpDeps; // BF_SERVER_LINKEDIN_MORE_v1
 };
 
 /** BF_SERVER_LINKEDIN_EVENTS_v1 - a registrant for an event published from a BI marketing event joins that event. */
@@ -299,12 +301,18 @@ async function handleLead(deps: LeadSyncDeps, http: Http, now: Date, el: any, re
     return true;
   }
   let rotated: string | null = null;
+  // BF_SERVER_LINKEDIN_MORE_v1 (6) - the form's own follow-up settings (people to rotate, email, text, flow).
+  const follow = await formFollowUp(db, urn?.formId ?? null);
   if (contact.created) {
     result.contactsCreated++;
-    rotated = await (deps.rotate ? deps.rotate(contact.id, form.silo) : defaultRotate(db, contact.id, form.silo));
+    rotated = follow && urn ? await rotateFormOwner(db, urn.formId, follow, contact.id) : null;
+    if (!rotated) rotated = await (deps.rotate ? deps.rotate(contact.id, form.silo) : defaultRotate(db, contact.id, form.silo));
     (deps.emitCreated ?? defaultEmit)(contact.id, form.silo);
   }
   const taskId = await followUpTask(db, form.silo, contact.id, rotated, name, form.name, answers, now);
   await db.query(`UPDATE linkedin_leads SET contact_id = $2::uuid, task_id = $3::uuid WHERE id = $1`, [id, contact.id, taskId]);
+  // A text only goes to someone who ticked the form's own permission box (LinkedIn's consent checkbox).
+  const consented = (el?.formResponse?.consentResponses ?? el?.consentResponses ?? []).some((c: any) => c?.accepted === true);
+  if (follow) await runLeadFollowUp(db, follow, { id, silo: form.silo, contactId: contact.id, formName: form.name, fields, textConsent: consented }, deps.followUp ?? {});
   return true;
 }

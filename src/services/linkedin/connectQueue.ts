@@ -91,7 +91,10 @@ export async function dailyQueue(db: Db, opts: { silo: string; userId: string | 
       LIMIT $2`,
     [opts.silo, take],
   );
+  const wording = await connectWording(db, opts.silo);
+  const me = await myName(db, opts.userId);
   const items = rows.map((r) => ({
+    note: fillWording(wording.note, { first_name: r.first_name, name: r.name, company: searchableCompany(r.company_name, r.email), my_name: me }).slice(0, NOTE_MAX),
     id: r.id, name: r.name, company_name: r.company_name ?? null, job_title: r.job_title ?? null, email: r.email ?? null,
     linkedin_url: normalizeLinkedInUrl(r.linkedin_url), open_url: openUrlFor(r), reason: REASONS[Number(r.rank)] ?? "Contact",
   }));
@@ -110,4 +113,85 @@ export async function setLinkedInStatus(db: Db, id: string, status: LinkedInStat
     [id, status, userId, linkedinUrl ?? null],
   );
   return rows[0] ?? null;
+}
+
+// ---- BF_SERVER_LINKEDIN_MORE_v1 (1) - the connection note and the first message after they accept --------------
+// LinkedIn caps a connection note at 300 characters. {first_name}, {company} and {my_name} are filled in.
+export const NOTE_MAX = 300;
+export const DEFAULT_WORDING: Record<string, { note: string; message: string }> = {
+  BF: {
+    note: "Hi {first_name}, I'm with Boreal Financial. We help Canadian and US businesses find equipment, working capital and growth financing. I'd be glad to connect.",
+    message: "Thanks for connecting, {first_name}. If {company} ever needs financing for equipment, working capital or growth, I can usually find options quickly across our lender network. Happy to talk whenever it's useful.\n\n{my_name}",
+  },
+  BI: {
+    note: "Hi {first_name}, I'm with Boreal Risk Management. We work with lenders and brokers on personal guarantee insurance for their business borrowers. I'd be glad to connect.",
+    message: "Thanks for connecting, {first_name}. Personal guarantee insurance helps hesitant business owners say yes, so lenders and brokers close more deals. Happy to show how it works if that's useful.\n\n{my_name}",
+  },
+};
+DEFAULT_WORDING.SLF = DEFAULT_WORDING.BF!;
+
+export async function connectWording(db: Db, silo: string): Promise<{ note: string; message: string; custom: boolean }> {
+  const def = DEFAULT_WORDING[silo] ?? DEFAULT_WORDING.BF!;
+  const { rows } = await db.query(`SELECT note, message FROM linkedin_connect_settings WHERE silo = $1`, [silo]);
+  const r = rows[0];
+  return { note: r?.note || def.note, message: r?.message || def.message, custom: Boolean(r?.note || r?.message) };
+}
+
+export async function saveConnectWording(db: Db, silo: string, w: { note?: unknown; message?: unknown }, userId: string | null) {
+  const note = typeof w.note === "string" ? w.note.trim() : null;
+  const message = typeof w.message === "string" ? w.message.trim() : null;
+  if (note && note.length > NOTE_MAX) throw Object.assign(new Error(`LinkedIn allows ${NOTE_MAX} characters in a connection note (this one has ${note.length}).`), { status: 400 });
+  if (message && message.length > 3000) throw Object.assign(new Error("The message is too long."), { status: 400 });
+  await db.query(
+    `INSERT INTO linkedin_connect_settings (silo, note, message, updated_by, updated_at) VALUES ($1, $2, $3, $4::uuid, now())
+     ON CONFLICT (silo) DO UPDATE SET note = EXCLUDED.note, message = EXCLUDED.message, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+    [silo, note || null, message || null, userId],
+  );
+  return connectWording(db, silo);
+}
+
+export function fillWording(text: string, v: { first_name?: string | null; name?: string | null; company?: string | null; my_name?: string | null }): string {
+  const first = String(v.first_name ?? "").trim() || String(v.name ?? "").trim().split(/\s+/)[0] || "there";
+  const company = String(v.company ?? "").trim() || "your business";
+  return text.replace(/\{first_name\}/g, first).replace(/\{company\}/g, company).replace(/\{my_name\}/g, String(v.my_name ?? "").trim()).trim();
+}
+
+async function myName(db: Db, userId: string | null): Promise<string> {
+  if (!userId) return "";
+  const { rows } = await db.query(`SELECT btrim(concat_ws(' ', first_name, last_name)) AS n FROM users WHERE id = $1::uuid`, [userId]);
+  return String(rows[0]?.n ?? "");
+}
+
+/** The note for one contact, filled in, cut to LinkedIn's limit. */
+export async function noteFor(db: Db, contactId: string, userId: string | null): Promise<{ note: string; open_url: string } | null> {
+  const { rows } = await db.query(
+    `SELECT id, silo, name, first_name, last_name, company_name, email, linkedin_url FROM contacts WHERE id = $1::uuid`, [contactId]);
+  const c = rows[0];
+  if (!c) return null;
+  const w = await connectWording(db, String(c.silo ?? "BF"));
+  const note = fillWording(w.note, { first_name: c.first_name, name: c.name, company: searchableCompany(c.company_name, c.email), my_name: await myName(db, userId) }).slice(0, NOTE_MAX);
+  return { note, open_url: openUrlFor(c) };
+}
+
+/** When a contact is marked Connected: a task to send the first message, with the message written and the person's
+ *  LinkedIn link to open. One open task per contact. */
+export async function messageTaskFor(db: Db, contactId: string, userId: string | null): Promise<string | null> {
+  if (!userId) return null;
+  const { rows } = await db.query(
+    `SELECT id, silo, name, first_name, last_name, company_name, email, linkedin_url, owner_id FROM contacts WHERE id = $1::uuid`, [contactId]);
+  const c = rows[0];
+  if (!c) return null;
+  const silo = ["BF", "BI", "SLF"].includes(String(c.silo)) ? String(c.silo) : "BF";
+  const open = await db.query(
+    `SELECT id FROM tasks WHERE contact_id = $1::uuid AND deleted_at IS NULL AND status <> 'COMPLETED' AND title LIKE 'Send LinkedIn message%' LIMIT 1`, [contactId]);
+  if (open.rows.length) return String(open.rows[0].id);
+  const w = await connectWording(db, silo);
+  const message = fillWording(w.message, { first_name: c.first_name, name: c.name, company: searchableCompany(c.company_name, c.email), my_name: await myName(db, userId) });
+  const who = String(c.name ?? "").trim() || [c.first_name, c.last_name].filter(Boolean).join(" ").trim() || "this contact";
+  const ins = await db.query(
+    `INSERT INTO tasks (silo, title, body, type, priority, due_at, assignee_user_id, contact_id, source, action_url, created_by)
+     VALUES ($1, $2, $3, 'TODO', 'MEDIUM', now(), $4::uuid, $5::uuid, 'WORKFLOW', $6, $4::uuid) RETURNING id::text AS id`,
+    [silo, `Send LinkedIn message: ${who}`.slice(0, 200), message.slice(0, 4000), userId, contactId, openUrlFor(c)],
+  );
+  return ins.rows[0]?.id ? String(ins.rows[0].id) : null;
 }

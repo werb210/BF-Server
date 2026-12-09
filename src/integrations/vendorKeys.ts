@@ -24,6 +24,7 @@ export const VENDOR_KEYS: readonly VendorKeyDef[] = [
   { key: "LINKEDIN_ADS_CLIENT_SECRET", service: "linkedin_ads", label: "LinkedIn Ads app Client Secret", secret: true, hint: "LinkedIn Developer Portal > your ads app > Auth > Primary Client Secret." },
   { key: "LINKEDIN_ADS_ACCOUNT_ID", service: "linkedin_ads", label: "LinkedIn ad account number", secret: false, hint: "Filled in by Connect LinkedIn Ads when it can see your ad account; otherwise the number in Campaign Manager's address bar." },
   { key: "LINKEDIN_CONVERSION_URN", service: "linkedin_ads", label: "LinkedIn conversion rule ID (funded deal)", secret: false, hint: "Campaign Manager > Analyze > Conversion tracking > your Funded Deal rule's ID." },
+  { key: "LINKEDIN_INSIGHT_PARTNER_ID", service: "linkedin_ads", label: "LinkedIn Insight Tag partner ID (website tracking)", secret: false, hint: "Campaign Manager > Analyze > Insight Tag > Install my Insight Tag: the number after _linkedin_partner_id. Turns on LinkedIn's tracking on boreal.financial and boreal.insure for visitors who accept cookies." }, // BF_SERVER_LINKEDIN_MORE_v1
   { key: "LINKEDIN_ADS_REFRESH_TOKEN", service: "linkedin_ads", label: "LinkedIn Ads sign-in (saved by Connect)", secret: true, hint: "Set by Connect LinkedIn Ads. Leave it alone; clear it to disconnect." },
 ];
 export const VENDOR_KEY_NAMES: ReadonlySet<string> = new Set(VENDOR_KEYS.map((d) => d.key));

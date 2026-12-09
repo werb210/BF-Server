@@ -9,6 +9,10 @@
 //   PATCH /forms/:id         Admin / Marketing: { silo: "BF" | "BI" | "SLF" }
 //   POST  /audiences/push    Admin / Marketing: { type: "seed" | "exclusion", productCategory?, minAmount?, maxAmount? }
 //   POST  /organizations/refresh  Admin / Marketing: read again which company pages the connected member runs
+//   GET   /pages/stats       followers, totals and latest posts with their numbers, per company page (?fresh=1)
+//   GET   /pages/comments    comments on the pages' latest posts, newest first
+//   POST  /pages/comments/reply  Admin / Marketing: { organization_id, post_urn, comment_urn, text } - reply as the page
+//   PATCH /events/:id        Admin / Marketing: { reminders_on?, followup_text? }
 //   GET   /events            LinkedIn events created from the portal
 //   POST  /events            Admin / Marketing: { organization_id, name, description?, starts_at, ends_at, format, url?,
 //                            address?, silo?, bi_event_id? } -> the event on LinkedIn, with its registration form
@@ -22,6 +26,7 @@ import { safeHandler } from "../middleware/safeHandler.js";
 import { VendorKeyError } from "../integrations/vendorKeys.js";
 import { adsAccountId, adsAppConfigured, adsConnected, adsConnectUrl, adsRedirectUri, adsScopes, disconnectAds, finishAdsConnect, portalBase, refreshOrganizations } from "../services/linkedin/adsAuth.js";
 import { createLinkedInEvent } from "../services/linkedin/events.js"; // BF_SERVER_LINKEDIN_EVENTS_v1
+import { pageComments, pageStats, replyToComment } from "../services/linkedin/pages.js"; // BF_SERVER_LINKEDIN_MORE_v1
 import { syncLinkedInLeads } from "../services/linkedin/leadSync.js";
 import { listLinkedInAudiences, pushLinkedInAudience } from "../services/linkedin/audiences.js";
 import { linkedInConversionsConfigured } from "../services/linkedInAdsConversions.js";
@@ -49,6 +54,15 @@ router.get("/callback", safeHandler(async (req: any, res: any) => {
     return res.redirect(back("error", why));
   }
 }));
+
+// BF_SERVER_LINKEDIN_MORE_v1 (8) - PUBLIC: the LinkedIn Insight Tag partner ID for boreal.financial and boreal.insure,
+// which load the tag only for visitors who accept cookies. Not a secret (it is in every page that runs the tag).
+router.get("/insight-tag", (_req: any, res: any) => {
+  const id = String(process.env.LINKEDIN_INSIGHT_PARTNER_ID ?? "").replace(/[^0-9]/g, "");
+  res.set("Access-Control-Allow-Origin", "*");
+  res.set("Cache-Control", "public, max-age=900");
+  res.json({ partner_id: id || null });
+});
 
 router.use(requireAuth);
 router.use(requireCapability([CAPABILITIES.MARKETING_VIEW]));
@@ -101,7 +115,9 @@ router.post("/organizations/refresh", canManage, safeHandler(async (_req: any, r
 router.get("/events", safeHandler(async (_req: any, res: any) => {
   const r = await pool.query(
     `SELECT e.event_id, e.organization_id, e.silo, e.bi_event_id, e.name, e.url, e.starts_at, e.posted, e.created_at,
-            (SELECT count(*)::int FROM linkedin_leads l WHERE l.event_id = e.event_id) AS registrations
+            e.ends_at, e.reminders_on, e.followup_text, -- BF_SERVER_LINKEDIN_MORE_v1
+            (SELECT count(*)::int FROM linkedin_leads l WHERE l.event_id = e.event_id) AS registrations,
+            (SELECT coalesce(json_object_agg(k.kind, k.n), '{}'::json) FROM (SELECT kind, count(*)::int AS n FROM linkedin_event_mail m WHERE m.event_id = e.event_id AND m.ok GROUP BY kind) k) AS emails_sent
        FROM linkedin_events e ORDER BY e.created_at DESC LIMIT 100`,
   );
   res.json({ ok: true, events: r.rows });
@@ -159,16 +175,39 @@ router.post("/leads/sync", canManage, safeHandler(async (_req: any, res: any) =>
 
 router.get("/forms", safeHandler(async (_req: any, res: any) => {
   const r = await pool.query(
-    `SELECT f.form_id, f.name, f.silo, f.updated_at, (SELECT count(*)::int FROM linkedin_leads l WHERE l.form_id = f.form_id) AS leads
+    `SELECT f.form_id, f.name, f.silo, f.updated_at, (SELECT count(*)::int FROM linkedin_leads l WHERE l.form_id = f.form_id) AS leads,
+            f.auto_email_on, f.auto_email_subject, f.auto_email_body, f.sms_on, f.sms_consent_on_form, f.sms_body,
+            f.flow_id::text AS flow_id, coalesce(f.owner_user_ids::text[], '{}') AS owner_user_ids -- BF_SERVER_LINKEDIN_MORE_v1
        FROM linkedin_lead_forms f ORDER BY f.updated_at DESC`,
   );
   res.json({ ok: true, forms: r.rows });
 }));
 
+// BF_SERVER_LINKEDIN_MORE_v1 (6) - also the form's instant follow-up: { silo?, auto_email_on?, auto_email_subject?,
+// auto_email_body?, sms_on?, sms_consent_on_form?, sms_body?, flow_id? (or null), owner_user_ids? }
 router.patch("/forms/:id", canManage, safeHandler(async (req: any, res: any) => {
-  const silo = String(req.body?.silo ?? "");
-  if (!["BF", "BI", "SLF"].includes(silo)) return res.status(400).json({ ok: false, error: "validation_error", message: "Choose BF, BI or SLF." });
-  const r = await pool.query(`UPDATE linkedin_lead_forms SET silo = $2, updated_at = now() WHERE form_id = $1 RETURNING form_id`, [String(req.params.id), silo]);
+  const b = req.body ?? {};
+  const sets: string[] = []; const vals: unknown[] = [String(req.params.id)];
+  const put = (col: string, v: unknown) => { vals.push(v); sets.push(`${col} = $${vals.length}`); };
+  if ("silo" in b) {
+    if (!["BF", "BI", "SLF"].includes(String(b.silo))) return res.status(400).json({ ok: false, error: "validation_error", message: "Choose BF, BI or SLF." });
+    put("silo", String(b.silo));
+  }
+  for (const k of ["auto_email_on", "sms_on", "sms_consent_on_form"]) if (typeof b[k] === "boolean") put(k, b[k]);
+  for (const [k, max] of [["auto_email_subject", 200], ["auto_email_body", 5000], ["sms_body", 480]] as const) {
+    if (k in b) put(k, typeof b[k] === "string" ? b[k].trim().slice(0, max) || null : null);
+  }
+  const UUIDRE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if ("flow_id" in b) {
+    if (b.flow_id && !UUIDRE.test(String(b.flow_id))) return res.status(400).json({ ok: false, error: "validation_error", message: "That flow was not found." });
+    put("flow_id", b.flow_id || null);
+  }
+  if ("owner_user_ids" in b) {
+    const ids = Array.isArray(b.owner_user_ids) ? b.owner_user_ids.map(String).filter((x: string) => UUIDRE.test(x)).slice(0, 20) : [];
+    vals.push(ids); sets.push(`owner_user_ids = $${vals.length}::uuid[]`);
+  }
+  if (!sets.length) return res.status(400).json({ ok: false, error: "validation_error", message: "Nothing to change." });
+  const r = await pool.query(`UPDATE linkedin_lead_forms SET ${sets.join(", ")}, updated_at = now() WHERE form_id = $1 RETURNING form_id`, vals);
   if (!r.rows.length) return res.status(404).json({ ok: false, error: "not_found" });
   res.json({ ok: true });
 }));
@@ -180,6 +219,32 @@ router.post("/audiences/push", canManage, safeHandler(async (req: any, res: any)
   const result = await pushLinkedInAudience({ db: pool as any }, resolveSiloFromRequest(req), kind, filters);
   if (!result.configured) return res.status(409).json({ ok: false, error: "not_configured", message: "Connect LinkedIn Ads and set the ad account number first." });
   res.json({ ok: !result.error, result, ...(result.error ? { message: `LinkedIn said: ${result.error}` } : {}) });
+}));
+
+// BF_SERVER_LINKEDIN_MORE_v1 - company page numbers and comments.
+router.get("/pages/stats", safeHandler(async (req: any, res: any) => {
+  if (!adsConnected()) return res.json({ ok: true, data: [] });
+  res.json({ ok: true, data: await pageStats(pool as any, undefined, req.query.fresh === "1") });
+}));
+router.get("/pages/comments", safeHandler(async (_req: any, res: any) => {
+  if (!adsConnected()) return res.json({ ok: true, data: [] });
+  res.json({ ok: true, data: await pageComments(pool as any) });
+}));
+router.post("/pages/comments/reply", canManage, safeHandler(async (req: any, res: any) => {
+  try { res.json({ ok: true, data: await replyToComment(pool as any, req.body ?? {}) }); }
+  catch (err: any) { res.status(err?.status === 400 ? 400 : 502).json({ ok: false, error: "reply_failed", message: err?.message ?? "LinkedIn refused the reply." }); }
+}));
+router.patch("/events/:id", canManage, safeHandler(async (req: any, res: any) => {
+  const id = String(req.params.id).replace(/[^0-9]/g, "");
+  const b = req.body ?? {};
+  const r = await pool.query(
+    `UPDATE linkedin_events SET reminders_on = COALESCE($2, reminders_on),
+            followup_text = CASE WHEN $3::boolean THEN $4 ELSE followup_text END
+      WHERE event_id = $1 RETURNING event_id, reminders_on, followup_text`,
+    [id, typeof b.reminders_on === "boolean" ? b.reminders_on : null, "followup_text" in b, typeof b.followup_text === "string" ? b.followup_text.trim().slice(0, 3000) || null : null],
+  );
+  if (!r.rowCount) return res.status(404).json({ ok: false, error: "not_found" });
+  res.json({ ok: true, data: r.rows[0] });
 }));
 
 export default router;

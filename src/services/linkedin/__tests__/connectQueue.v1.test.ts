@@ -1,6 +1,6 @@
 // BF_SERVER_LINKEDIN_CONNECT_QUEUE_v1
 import { describe, expect, it } from "vitest";
-import { dailyQueue, normalizeLinkedInUrl, openUrlFor, setLinkedInStatus } from "../connectQueue.js";
+import { dailyQueue, fillWording, messageTaskFor, normalizeLinkedInUrl, noteFor, openUrlFor, saveConnectWording, setLinkedInStatus, DEFAULT_WORDING, NOTE_MAX } from "../connectQueue.js";
 
 function fakeDb(opts: { week?: number; today?: number; remaining?: number; rows?: any[] }) {
   const calls: { sql: string; params: unknown[] }[] = [];
@@ -13,6 +13,8 @@ function fakeDb(opts: { week?: number; today?: number; remaining?: number; rows?
       if (sql.includes("SELECT count(*)::int AS n FROM contacts c")) return { rows: [{ n: opts.remaining ?? 0 }] };
       if (sql.includes("ORDER BY rank")) return { rows: (opts.rows ?? []).slice(0, Number(params[1])) };
       if (sql.includes("UPDATE contacts")) return { rows: [{ id: params[0], linkedin_status: params[1], linkedin_url: params[3] }] };
+      if (sql.includes("FROM linkedin_connect_settings")) return { rows: [] };
+      if (sql.includes("FROM users")) return { rows: [{ n: "Todd Werboweski" }] };
       throw new Error(`unexpected SQL: ${sql}`);
     },
   };
@@ -60,5 +62,49 @@ describe("daily invite list", () => {
     const db = fakeDb({});
     const r = await setLinkedInStatus(db, "c1", "invited", null, "https://www.linkedin.com/in/jane/");
     expect(r).toMatchObject({ linkedin_status: "invited", linkedin_url: "https://www.linkedin.com/in/jane/" });
+  });
+});
+
+// BF_SERVER_LINKEDIN_MORE_v1 (1)
+describe("connection note and first message", () => {
+  const contact = { id: "c1", silo: "BF", name: "Dan Lanchoney", first_name: "Dan", last_name: "Lanchoney", company_name: "Drladvisory", email: "dan@drladvisory.com", linkedin_url: null, owner_id: null };
+  function db(extra: (sql: string, p: unknown[]) => any = () => null) {
+    const calls: Array<{ sql: string; params: unknown[] }> = [];
+    return { calls, query: async (sql: string, params: unknown[] = []) => {
+      calls.push({ sql, params });
+      const x = extra(sql, params); if (x) return x;
+      if (sql.includes("FROM contacts")) return { rows: [contact] };
+      if (sql.includes("FROM linkedin_connect_settings")) return { rows: [] };
+      if (sql.includes("FROM users")) return { rows: [{ n: "Todd Werboweski" }] };
+      if (sql.includes("FROM tasks")) return { rows: [] };
+      if (sql.includes("INSERT INTO tasks")) return { rows: [{ id: "t1" }] };
+      throw new Error("unexpected " + sql);
+    } };
+  }
+  it("fills in the first name, a real company and the sender", () => {
+    expect(fillWording("Hi {first_name} at {company}, {my_name}", { first_name: "Dan", company: null, my_name: "Todd" })).toBe("Hi Dan at your business, Todd");
+    expect(fillWording("Hi {first_name}", { name: "Jane Doe" })).toBe("Hi Jane");
+  });
+  it("gives the note for a contact, within LinkedIn's 300 characters, and the place to open", async () => {
+    const n = await noteFor(db(), "00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002");
+    expect(n?.note.startsWith("Hi Dan, I'm with Boreal Financial")).toBe(true);
+    expect(n!.note.length).toBeLessThanOrEqual(NOTE_MAX);
+    expect(n?.open_url).toBe("https://www.linkedin.com/search/results/people/?keywords=Dan%20Lanchoney");
+    expect(DEFAULT_WORDING.BI!.note).toContain("Boreal Risk Management");
+    expect(DEFAULT_WORDING.BI!.note.toLowerCase()).not.toContain("insure ");
+  });
+  it("refuses a note longer than LinkedIn allows", async () => {
+    await expect(saveConnectWording(db(), "BF", { note: "x".repeat(301) }, null)).rejects.toThrow(/300 characters/);
+  });
+  it("makes one task with the message written and their LinkedIn to open", async () => {
+    const d = db();
+    expect(await messageTaskFor(d, "00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002")).toBe("t1");
+    const ins = d.calls.find((c) => c.sql.includes("INSERT INTO tasks"))!;
+    expect(ins.params[1]).toBe("Send LinkedIn message: Dan Lanchoney");
+    expect(String(ins.params[2])).toContain("Thanks for connecting, Dan");
+    expect(String(ins.params[2])).toContain("Todd Werboweski");
+    expect(ins.params[5]).toMatch(/linkedin\.com\/search/);
+    const again = db((sql) => (sql.includes("FROM tasks") ? { rows: [{ id: "t0" }] } : null));
+    expect(await messageTaskFor(again, "00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002")).toBe("t0");
   });
 });

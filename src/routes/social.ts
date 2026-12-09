@@ -22,6 +22,7 @@ import { safeHandler } from "../middleware/safeHandler.js";
 import { socialCryptoReady } from "../social/crypto.js";
 import { linkedinUsesAdsApp, NETWORKS, NETWORK_LABEL, PROVIDERS, PROVIDER_OF, authorizeUrl, blueskyAccount, exchange, pkcePair, providerConfigured, providerSettings, type Provider } from "../social/networks.js";
 import { saveVendorKeys } from "../integrations/vendorKeys.js"; // BF_SERVER_LINKEDIN_ONE_TOKEN_v1
+import { draftPosts } from "../social/drafts.js"; // BF_SERVER_LINKEDIN_MORE_v1
 import { forgetLinkedInAccessToken } from "../services/linkedin/adsAuth.js";
 import { cancelPost, createPost, listAccounts, listPosts, publishPost, removeAccount, saveAccounts } from "../social/service.js";
 
@@ -46,8 +47,16 @@ router.get("/callback/:provider", safeHandler(async (req: any, res: any) => {
     const accounts = await exchange(p, String(req.query.code ?? ""), redirectUri(p), st.v);
     await saveAccounts(pool as any, st.silo, accounts, st.uid);
     // BF_SERVER_LINKEDIN_ONE_TOKEN_v1 - on the shared app, this sign-in also becomes the Ads / Lead Sync sign-in.
-    const liRefresh = p === "linkedin" && linkedinUsesAdsApp() ? accounts.find((a) => a.refresh_token)?.refresh_token : null;
-    if (liRefresh) { await saveVendorKeys(pool as any, { LINKEDIN_ADS_REFRESH_TOKEN: liRefresh }, st.uid); forgetLinkedInAccessToken(); }
+    // BF_SERVER_LINKEDIN_MORE_v1 - only when it is the same person who connected Ads; another staff member connecting
+    // their own profile (to share posts) must not take over the company's Ads connection.
+    if (p === "linkedin" && linkedinUsesAdsApp()) {
+      const person = accounts.find((a) => a.external_id.startsWith("urn:li:person:"));
+      const owner = (await pool.query(`SELECT member_urn FROM linkedin_ads_connection WHERE id = 1`)).rows[0]?.member_urn ?? null;
+      if (person?.refresh_token && owner && owner === person.external_id) {
+        await saveVendorKeys(pool as any, { LINKEDIN_ADS_REFRESH_TOKEN: person.refresh_token }, st.uid);
+        forgetLinkedInAccessToken();
+      }
+    }
     return res.redirect(back("connected"));
   } catch (err) {
     console.warn("[social] connect failed", { provider: p, message: err instanceof Error ? err.message : String(err) });
@@ -124,6 +133,34 @@ router.post("/posts", canPost, needCrypto, safeHandler(async (req: any, res: any
     if (err?.status === 400) return res.status(400).json({ ok: false, error: "validation_error", message: err.message });
     throw err;
   }
+}));
+
+// BF_SERVER_LINKEDIN_MORE_v1 (5) - Maya drafts posts. POST /drafts { kind: funded|rates|pgi|custom, notes?, link? } -> { drafts }
+router.post("/drafts", canPost, safeHandler(async (req: any, res: any) => {
+  try { res.json({ ok: true, drafts: await draftPosts(pool as any, resolveSiloFromRequest(req), req.body ?? {}) }); }
+  catch (err: any) {
+    if (err?.status === 400) return res.status(400).json({ ok: false, error: "validation_error", message: err.message });
+    throw err;
+  }
+}));
+
+// BF_SERVER_LINKEDIN_MORE_v1 (4) - share a published LinkedIn page post on staff members' profiles.
+//   POST /posts/:id/reshare { account_ids: [LinkedIn profile accounts], body? } -> a new post that re-shares it now
+router.post("/posts/:id/reshare", canPost, needCrypto, safeHandler(async (req: any, res: any) => {
+  const silo = resolveSiloFromRequest(req);
+  const id = String(req.params.id);
+  if (!UUID.test(id)) return res.status(404).json({ ok: false, error: "not_found" });
+  const orig = (await pool.query(`SELECT results FROM social_posts WHERE id = $1::uuid AND silo = $2`, [id, silo])).rows[0];
+  if (!orig) return res.status(404).json({ ok: false, error: "not_found" });
+  const parent = Object.values(orig.results ?? {}).map((r: any) => (r?.ok && r?.network === "linkedin" ? String(r.external_id ?? "") : ""))
+    .find((u) => /^urn:li:(share|ugcPost):/.test(u));
+  if (!parent) return res.status(400).json({ ok: false, error: "no_linkedin_post", message: "This post did not go out on LinkedIn, so there is nothing to share." });
+  const ids = Array.isArray(req.body?.account_ids) ? req.body.account_ids.map(String).filter((x: string) => UUID.test(x)) : [];
+  const li = (await pool.query(`SELECT id::text AS id FROM social_accounts WHERE silo = $1 AND network = 'linkedin' AND id::text = ANY($2::text[])`, [silo, ids])).rows.map((r: any) => r.id);
+  if (!li.length) return res.status(400).json({ ok: false, error: "validation_error", message: "Choose at least one LinkedIn profile." });
+  const body = String(req.body?.body ?? "").trim().slice(0, 3000);
+  const post = await createPost(pool as any, silo, { body, link_url: null, image_url: null, account_ids: li, scheduled_at: null, reshare_of: parent }, userIdOf(req));
+  res.status(201).json({ ok: true, post: await publishPost(pool as any, post.id) });
 }));
 
 // BF_SERVER_v951_SOCIAL_LINK_PREVIEW - the linked article's picture and headline, so a post about an article does not

@@ -64,6 +64,13 @@ describe("publishing to each network", () => {
     expect(r.external_id).toBe("urn:li:share:7");
     expect(JSON.parse(String(calls[0].init?.body))).toMatchObject({ author: "urn:li:person:abc", content: { article: { source: "https://boreal.financial/x" } } });
   });
+  // BF_SERVER_LINKEDIN_MORE_v1 (4)
+  it("LinkedIn re-shares a company post on a staff profile", async () => {
+    const { http, calls } = fakeHttp([[/rest\/posts$/, () => new Response(null, { status: 201, headers: { "x-restli-id": "urn:li:share:11" } })]]);
+    const r = await publish(live("linkedin", { external_id: "urn:li:person:andrew" }), { text: "Worth a read", link: null, image: null, reshareOf: "urn:li:share:9" }, http);
+    expect(r.external_id).toBe("urn:li:share:11");
+    expect(JSON.parse(String(calls[0].init?.body))).toMatchObject({ author: "urn:li:person:andrew", commentary: "Worth a read", reshareContext: { parent: "urn:li:share:9" } });
+  });
   // BF_SERVER_SOCIAL_PICTURE_FETCH_v1
   it("LinkedIn asks for the picture like a browser and uploads it", async () => {
     const img = () => new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "Content-Type": "image/jpeg" } });

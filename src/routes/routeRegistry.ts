@@ -700,6 +700,7 @@ export const ROUTES: ApiRoute[] = [
   { method: "POST", path: "/api/track/journey", roles: [] }, // BF_SERVER_VISITOR_JOURNEY_v1
   { method: "POST", path: "/api/analytics", roles: [] }, // BF_SERVER_v789_ANALYTICS_COLLECTOR
   { method: "GET", path: "/api/privacy/region", roles: [] }, // BF_SERVER_v868_QUEBEC_CONSENT
+  { method: "GET", path: "/api/linkedin-ads/insight-tag", roles: [] }, // BF_SERVER_LINKEDIN_MORE_v1 - partner ID for the websites' tag
   { method: "POST", path: "/api/public/readiness", roles: [] },
   { method: "POST", path: "/api/crm/readiness", roles: [] },
   { method: "GET", path: "/api/client/application-stage", roles: [] },

@@ -200,7 +200,7 @@ export async function refreshIfNeeded(a: Live, http: Http = defaultHttp): Promis
   return null;
 }
 
-export type PostInput = { text: string; link: string | null; image: string | null };
+export type PostInput = { text: string; link: string | null; image: string | null; reshareOf?: string | null };
 export type Published = { external_id: string; url: string | null; note?: string };
 
 // BF_SERVER_SOCIAL_PICTURE_FETCH_v1 - news sites (Financial Post and others) refuse a picture request with no browser
@@ -255,6 +255,21 @@ export async function publish(a: Live, post: PostInput, http: Http = defaultHttp
       return { external_id: String(r.id), url: null };
     }
     case "linkedin": {
+      // BF_SERVER_LINKEDIN_MORE_v1 (4) - re-share a company post on a staff member's profile (or a page), with their words.
+      if (post.reshareOf) {
+        const res = await http("https://api.linkedin.com/rest/posts", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${t}`, "Content-Type": "application/json", "LinkedIn-Version": linkedinVersion(), "X-Restli-Protocol-Version": "2.0.0" },
+          body: JSON.stringify({
+            author: a.external_id, commentary: post.text, visibility: "PUBLIC", lifecycleState: "PUBLISHED", isReshareDisabledByAuthor: false,
+            distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] },
+            reshareContext: { parent: post.reshareOf },
+          }),
+        });
+        if (!res.ok) { const b: any = await res.json().catch(() => ({})); throw new Error(String(b?.message ?? `LinkedIn refused the share (${res.status})`).slice(0, 300)); }
+        const urn = res.headers.get("x-restli-id") ?? "";
+        return { external_id: urn, url: urn ? `https://www.linkedin.com/feed/update/${urn}` : null };
+      }
       let noPicture: string | null = null;
       const liHeaders = { Authorization: `Bearer ${t}`, "Content-Type": "application/json", "LinkedIn-Version": linkedinVersion(), "X-Restli-Protocol-Version": "2.0.0" };
       let imageUrn: string | null = null;
