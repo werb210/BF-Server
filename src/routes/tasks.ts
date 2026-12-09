@@ -227,7 +227,7 @@ router.post("/runs", safeHandler(async (req: any, res: any) => {
   const r = await pool.query(
     `SELECT t.id, t.title, t.body, t.type, t.priority, t.due_at,
             t.queue_id, q.name AS queue_name,
-            t.contact_id, c.name AS contact_name, c.phone AS contact_phone, c.email AS contact_email,
+            t.contact_id, COALESCE(nullif(btrim(c.name), ''), nullif(btrim(concat_ws(' ', c.first_name, c.last_name)), ''), nullif(btrim(c.email), '')) AS contact_name, c.phone AS contact_phone, c.email AS contact_email, -- BF_SERVER_TASK_OPEN_v1
             t.company_id, co.name AS company_name
        FROM tasks t
        LEFT JOIN task_queues q ON q.id = t.queue_id
@@ -263,7 +263,7 @@ router.get("/", safeHandler(async (req: any, res: any) => {
   const r = await pool.query(
     `SELECT t.id, t.title, t.body, t.type, t.status, t.priority, t.due_at, t.reminder_at,
             t.queue_id, q.name AS queue_name, t.assignee_user_id, COALESCE(u.first_name || ' ' || u.last_name, u.email) AS assignee_name,
-            t.contact_id, c.name AS contact_name, t.company_id, co.name AS company_name,
+            t.contact_id, COALESCE(nullif(btrim(c.name), ''), nullif(btrim(concat_ws(' ', c.first_name, c.last_name)), ''), nullif(btrim(c.email), '')) AS contact_name, c.phone AS contact_phone, c.email AS contact_email, t.company_id, COALESCE(co.name, c.company_name) AS company_name, -- BF_SERVER_TASK_OPEN_v1 (the task view needs the phone and email)
             t.completed_at, t.created_at,
             COALESCE((SELECT json_agg(x.remind_at ORDER BY x.remind_at) FROM task_extra_reminders x WHERE x.task_id = t.id AND x.sent_at IS NULL), '[]'::json) AS extra_reminders -- BF_SERVER_TASK_BULK_REMINDERS_v1
        FROM tasks t
