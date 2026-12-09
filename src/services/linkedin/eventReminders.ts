@@ -4,6 +4,7 @@
 // each email once (linkedin_event_mail); an event can be switched off (reminders_on).
 import { sendTransactional } from "../sendgridService.js";
 import type { Q } from "./adsAuth.js";
+import { ALBERTA_TZ } from "../../lib/albertaTime.js";
 
 export type Kind = "day" | "hour" | "after";
 const H = 3_600_000;
@@ -20,7 +21,7 @@ export function dueKind(startsAt: Date, endsAt: Date | null, now: Date): Kind | 
 
 export function whenText(d: Date): string {
   const f = (tz: string, withDate: boolean) => new Intl.DateTimeFormat("en-CA", { timeZone: tz, ...(withDate ? { weekday: "long", month: "long", day: "numeric" } : {}), hour: "numeric", minute: "2-digit" }).format(d);
-  return `${f("America/Edmonton", true)} Mountain (${f("America/Toronto", false)} Eastern)`;
+  return `${f(ALBERTA_TZ, true)} Alberta time (${f("America/Toronto", false)} Eastern)`; // Alberta is UTC-6 all year
 }
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
