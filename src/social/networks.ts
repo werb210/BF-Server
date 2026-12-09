@@ -198,14 +198,33 @@ export async function refreshIfNeeded(a: Live, http: Http = defaultHttp): Promis
 }
 
 export type PostInput = { text: string; link: string | null; image: string | null };
-export type Published = { external_id: string; url: string | null };
+export type Published = { external_id: string; url: string | null; note?: string };
 
-async function fetchImage(http: Http, url: string): Promise<{ bytes: Buffer; type: string }> {
-  const res = await http(url);
-  if (!res.ok) throw new Error("The picture could not be downloaded to attach it.");
-  const type = (res.headers.get("content-type") ?? "image/jpeg").split(";")[0];
-  return { bytes: Buffer.from(await res.arrayBuffer()), type };
+// BF_SERVER_SOCIAL_PICTURE_FETCH_v1 - news sites (Financial Post and others) refuse a picture request with no browser
+// headers, and some serve WebP, which LinkedIn's image upload does not take. Ask like a browser, for JPEG/PNG/GIF only.
+export class PictureDownloadError extends Error {}
+const LINKEDIN_IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif"];
+export async function fetchImage(http: Http, url: string, referer?: string | null, allowed: string[] | null = null): Promise<{ bytes: Buffer; type: string }> {
+  const headers: Record<string, string> = {
+    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+    Accept: "image/jpeg,image/png,image/gif;q=0.9,*/*;q=0.5",
+  };
+  const isOurStorage = /\.blob\.core\.windows\.net\//i.test(url);
+  if (!isOurStorage) { try { headers.Referer = new URL(referer || url).origin + "/"; } catch { /* no referer */ } }
+  let res: Response;
+  try { res = await http(url, isOurStorage ? undefined : { headers }); }
+  catch (err) { console.warn("[social] picture download failed", { host: hostOf(url), message: err instanceof Error ? err.message : String(err) }); throw new PictureDownloadError("The picture could not be downloaded to attach it."); }
+  if (!res.ok) { console.warn("[social] picture download refused", { host: hostOf(url), status: res.status }); throw new PictureDownloadError("The picture could not be downloaded to attach it."); }
+  const type = (res.headers.get("content-type") ?? "image/jpeg").split(";")[0].trim().toLowerCase();
+  const bytes = Buffer.from(await res.arrayBuffer());
+  if (!type.startsWith("image/") || bytes.length === 0 || bytes.length > 8 * 1024 * 1024) {
+    console.warn("[social] picture not usable", { host: hostOf(url), type, size: bytes.length });
+    throw new PictureDownloadError("The picture could not be downloaded to attach it.");
+  }
+  if (allowed && !allowed.includes(type)) throw new PictureDownloadError(`LinkedIn only takes JPEG, PNG or GIF pictures (this one is ${type.replace("image/", "").toUpperCase()}).`);
+  return { bytes, type };
 }
+const hostOf = (u: string) => { try { return new URL(u).hostname; } catch { return "?"; } };
 
 /** The text as one line for networks without a separate link field. */
 const withLink = (p: PostInput) => (p.link && !p.text.includes(p.link) ? `${p.text}\n\n${p.link}` : p.text);
@@ -233,10 +252,17 @@ export async function publish(a: Live, post: PostInput, http: Http = defaultHttp
       return { external_id: String(r.id), url: null };
     }
     case "linkedin": {
+      let noPicture: string | null = null;
       const liHeaders = { Authorization: `Bearer ${t}`, "Content-Type": "application/json", "LinkedIn-Version": linkedinVersion(), "X-Restli-Protocol-Version": "2.0.0" };
       let imageUrn: string | null = null;
+      // BF_SERVER_SOCIAL_PICTURE_FETCH_v1 - if the picture cannot be fetched, post without it (with the link, if
+      // there is one, so LinkedIn shows the article card) rather than not posting at all.
+      let img: { bytes: Buffer; type: string } | null = null;
       if (post.image) {
-        const img = await fetchImage(http, post.image);
+        try { img = await fetchImage(http, post.image, post.link, LINKEDIN_IMAGE_TYPES); }
+        catch (err) { if (!(err instanceof PictureDownloadError)) throw err; noPicture = err.message; }
+      }
+      if (img) {
         const init = await json(http, "https://api.linkedin.com/rest/images?action=initializeUpload", { method: "POST", headers: liHeaders, body: JSON.stringify({ initializeUploadRequest: { owner: a.external_id } }) });
         const put = await http(String(init.value?.uploadUrl), { method: "PUT", headers: { Authorization: `Bearer ${t}`, "Content-Type": img.type }, body: new Uint8Array(img.bytes) });
         if (!put.ok) throw new Error(`LinkedIn did not take the picture (${put.status}).`);
@@ -254,12 +280,12 @@ export async function publish(a: Live, post: PostInput, http: Http = defaultHttp
       });
       if (!res.ok) { const b: any = await res.json().catch(() => ({})); throw new Error(String(b?.message ?? `LinkedIn refused the post (${res.status})`).slice(0, 300)); }
       const urn = res.headers.get("x-restli-id") ?? "";
-      return { external_id: urn, url: urn ? `https://www.linkedin.com/feed/update/${urn}` : null };
+      return { external_id: urn, url: urn ? `https://www.linkedin.com/feed/update/${urn}` : null, ...(noPicture ? { note: `Posted without the picture: ${noPicture}` } : {}) };
     }
     case "x": {
       let mediaId: string | null = null;
       if (post.image) {
-        const img = await fetchImage(http, post.image);
+        const img = await fetchImage(http, post.image, post.link);
         const fd = new FormData();
         fd.append("media", new Blob([new Uint8Array(img.bytes)], { type: img.type }), "picture");
         fd.append("media_category", "tweet_image");
@@ -287,7 +313,7 @@ export async function publish(a: Live, post: PostInput, http: Http = defaultHttp
       }
       let embed: Record<string, unknown> | null = null;
       if (post.image) {
-        const img = await fetchImage(http, post.image);
+        const img = await fetchImage(http, post.image, post.link);
         if (img.bytes.length > 1_000_000) throw new Error("Bluesky takes pictures up to 1 MB. Use a smaller picture.");
         const up = await json(http, "https://bsky.social/xrpc/com.atproto.repo.uploadBlob", { method: "POST", headers: { Authorization: `Bearer ${s.accessJwt}`, "Content-Type": img.type }, body: new Uint8Array(img.bytes) });
         embed = { $type: "app.bsky.embed.images", images: [{ alt: "", image: up.blob }] };

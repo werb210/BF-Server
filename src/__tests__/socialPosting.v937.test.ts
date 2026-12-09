@@ -64,6 +64,41 @@ describe("publishing to each network", () => {
     expect(r.external_id).toBe("urn:li:share:7");
     expect(JSON.parse(String(calls[0].init?.body))).toMatchObject({ author: "urn:li:person:abc", content: { article: { source: "https://boreal.financial/x" } } });
   });
+  // BF_SERVER_SOCIAL_PICTURE_FETCH_v1
+  it("LinkedIn asks for the picture like a browser and uploads it", async () => {
+    const img = () => new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "Content-Type": "image/jpeg" } });
+    const { http, calls } = fakeHttp([
+      [/financialpost\.com\/pic\.jpg/, img],
+      [/initializeUpload/, () => ok({ value: { uploadUrl: "https://up.test/u", image: "urn:li:image:1" } })],
+      [/up\.test/, () => new Response(null, { status: 201 })],
+      [/rest\/posts$/, () => new Response(null, { status: 201, headers: { "x-restli-id": "urn:li:share:8" } })],
+    ]);
+    const r = await publish(live("linkedin", { external_id: "urn:li:organization:1" }), { text: "Rates", link: "https://financialpost.com/news/x", image: "https://financialpost.com/pic.jpg" }, http);
+    expect(r.note).toBeUndefined();
+    const h = calls[0].init?.headers as Record<string, string>;
+    expect(h["User-Agent"]).toMatch(/Mozilla/);
+    expect(h.Accept).not.toContain("webp");
+    expect(h.Referer).toBe("https://financialpost.com/");
+    expect(JSON.parse(String(calls[3].init?.body)).content.media.id).toBe("urn:li:image:1");
+  });
+  it("LinkedIn still posts, with the link, when the picture cannot be downloaded", async () => {
+    const { http, calls } = fakeHttp([
+      [/pic\.jpg/, () => new Response("no", { status: 403 })],
+      [/rest\/posts$/, () => new Response(null, { status: 201, headers: { "x-restli-id": "urn:li:share:9" } })],
+    ]);
+    const r = await publish(live("linkedin", { external_id: "urn:li:organization:1" }), { text: "Rates", link: "https://financialpost.com/news/x", image: "https://financialpost.com/pic.jpg" }, http);
+    expect(r.external_id).toBe("urn:li:share:9");
+    expect(r.note).toMatch(/without the picture/);
+    expect(JSON.parse(String(calls[1].init?.body)).content).toEqual({ article: { source: "https://financialpost.com/news/x", title: "Rates" } });
+  });
+  it("LinkedIn posts without a WebP picture rather than failing", async () => {
+    const { http } = fakeHttp([
+      [/pic\.webp/, () => new Response(new Uint8Array([1]), { status: 200, headers: { "Content-Type": "image/webp" } })],
+      [/rest\/posts$/, () => new Response(null, { status: 201, headers: { "x-restli-id": "urn:li:share:10" } })],
+    ]);
+    const r = await publish(live("linkedin", { external_id: "urn:li:person:abc" }), { text: "Hi", link: null, image: "https://x.test/pic.webp" }, http);
+    expect(r.note).toMatch(/JPEG, PNG or GIF/);
+  });
   it("LinkedIn with company pages on reads the profile from /v2/me and lists the pages the person admins", async () => {
     const saved = { p: process.env.LINKEDIN_COMPANY_PAGES, i: process.env.LINKEDIN_CLIENT_ID, s: process.env.LINKEDIN_CLIENT_SECRET };
     process.env.LINKEDIN_COMPANY_PAGES = "on"; process.env.LINKEDIN_CLIENT_ID = "cid"; process.env.LINKEDIN_CLIENT_SECRET = "sec";
