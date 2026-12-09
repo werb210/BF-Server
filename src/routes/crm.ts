@@ -1,5 +1,6 @@
 // BF_SERVER_BLOCK_v122a_SILO_SOURCE_FIXES_v1 — silo from getSilo(res) at every read site
 import { reachFilterSql } from "../services/crm/reachFilter.js"; // BF_SERVER_CRM_REACH_FILTER_v1
+import { normalizeLinkedInUrl } from "../services/linkedin/connectQueue.js"; // BF_SERVER_LINKEDIN_CONNECT_QUEUE_v1
 import { linksFilterSql } from "../services/crm/linksFilter.js"; // BF_SERVER_LINKS_FILTER_v1
 import { Router } from "express";
 import { pushContactToOutlook } from "../modules/o365/contactSync.js"; // BF_SERVER_BLOCK_v_CONTACTS_OUTLOOK_SYNC_v1
@@ -1416,7 +1417,13 @@ router.patch("/contacts/:id", requireCrmWrite, safeHandler(async (req: any, res:
     "address_street", "address_city", "address_state", "address_zip", "address_country",
     "secondary_email", "secondary_phone", // BF_SERVER_CONTACT_SECONDARY_v1
     "phone_extension", // BF_SERVER_v961_PHONE_EXTENSION
+    "linkedin_url", // BF_SERVER_LINKEDIN_CONNECT_QUEUE_v1 - stored as https://www.linkedin.com/in/<name>/
   ];
+  if (req.body && typeof req.body.linkedin_url === "string" && req.body.linkedin_url.trim()) {
+    const li = normalizeLinkedInUrl(req.body.linkedin_url);
+    if (!li) return res.status(400).json({ error: "bad_linkedin_url", message: "That is not a LinkedIn profile link (linkedin.com/in/...)." });
+    req.body.linkedin_url = li;
+  }
   const updates: string[] = [];
   const params: unknown[] = [];
   let i = 1;
