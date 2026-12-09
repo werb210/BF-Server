@@ -8,6 +8,8 @@
 //   GET   /forms             lead forms seen so far and the silo each one's leads go to
 //   PATCH /forms/:id         Admin / Marketing: { silo: "BF" | "BI" | "SLF" }
 //   POST  /audiences/push    Admin / Marketing: { type: "seed" | "exclusion", productCategory?, minAmount?, maxAmount? }
+//   GET   /audiences/companies  the "PGI banks and lenders" company audience: last send, count, error
+//   POST  /audiences/companies  Admin / Marketing: send every lender and bank organization to that LinkedIn audience
 //   POST  /organizations/refresh  Admin / Marketing: read again which company pages the connected member runs
 //   GET   /pages/stats       followers, totals and latest posts with their numbers, per company page (?fresh=1)
 //   GET   /pages/comments    comments on the pages' latest posts, newest first
@@ -27,6 +29,7 @@ import { VendorKeyError } from "../integrations/vendorKeys.js";
 import { adsAccountId, adsAppConfigured, adsConnected, adsConnectUrl, adsRedirectUri, adsScopes, disconnectAds, finishAdsConnect, portalBase, refreshOrganizations } from "../services/linkedin/adsAuth.js";
 import { createLinkedInEvent } from "../services/linkedin/events.js"; // BF_SERVER_LINKEDIN_EVENTS_v1
 import { pageComments, pageStats, replyToComment } from "../services/linkedin/pages.js"; // BF_SERVER_LINKEDIN_MORE_v1
+import { COMPANY_AUDIENCE_KIND, pushCompanyAudience } from "../services/linkedin/companyAudience.js"; // BF_SERVER_LINKEDIN_COMPANY_AUDIENCE_v1
 import { syncLinkedInLeads } from "../services/linkedin/leadSync.js";
 import { listLinkedInAudiences, pushLinkedInAudience } from "../services/linkedin/audiences.js";
 import { linkedInConversionsConfigured } from "../services/linkedInAdsConversions.js";
@@ -245,6 +248,17 @@ router.patch("/events/:id", canManage, safeHandler(async (req: any, res: any) =>
   );
   if (!r.rowCount) return res.status(404).json({ ok: false, error: "not_found" });
   res.json({ ok: true, data: r.rows[0] });
+}));
+
+// BF_SERVER_LINKEDIN_COMPANY_AUDIENCE_v1
+router.get("/audiences/companies", safeHandler(async (_req: any, res: any) => {
+  const r = await pool.query(`SELECT segment_id, name, last_pushed_at, last_count, last_error FROM linkedin_audiences WHERE silo = 'BI' AND kind = $1`, [COMPANY_AUDIENCE_KIND]);
+  res.json({ ok: true, data: r.rows[0] ?? null });
+}));
+router.post("/audiences/companies", canManage, safeHandler(async (_req: any, res: any) => {
+  const result = await pushCompanyAudience(pool as any);
+  if (!result.configured) return res.status(409).json({ ok: false, error: "not_configured", message: "Connect LinkedIn Ads and set the ad account number first." });
+  res.json({ ok: !result.error, result, ...(result.error ? { message: `LinkedIn said: ${result.error}` } : {}) });
 }));
 
 export default router;
