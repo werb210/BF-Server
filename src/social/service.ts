@@ -86,7 +86,7 @@ export async function publishPost(q: Q, postId: string, http: Http = defaultHttp
       }
       if (post.image_url && !image) throw new Error("The picture could not be read from storage.");
       const r = await publish(live, { text: post.body, link: post.link_url, image }, http);
-      results[accId] = { ok: true, network: a.network, name: a.name, external_id: r.external_id, url: r.url };
+      results[accId] = { ok: true, network: a.network, name: a.name, external_id: r.external_id, url: r.url, ...(r.note ? { note: r.note } : {}) };
       await q.query(`UPDATE social_accounts SET status = 'connected', last_error = NULL WHERE id::text = $1`, [a.id]);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
