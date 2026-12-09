@@ -68,10 +68,10 @@ export async function createLinkedInEvent(db: Q, e: EventInput, http: Http = def
     console.warn("[linkedin_events] event created but the page post failed", { id, message: postError });
   }
   await db.query(
-    `INSERT INTO linkedin_events (event_id, organization_id, silo, bi_event_id, name, url, starts_at, posted, created_by)
-     VALUES ($1, $2, $3, $4::uuid, $5, $6, $7, $8, $9::uuid)
+    `INSERT INTO linkedin_events (event_id, organization_id, silo, bi_event_id, name, url, starts_at, posted, created_by, ends_at, join_url)
+     VALUES ($1, $2, $3, $4::uuid, $5, $6, $7, $8, $9::uuid, $10, $11)
      ON CONFLICT (event_id) DO UPDATE SET posted = EXCLUDED.posted`,
-    [id, e.organizationId, e.silo, e.biEventId ?? null, e.name, url, e.startsAt.toISOString(), posted, e.userId ?? null],
+    [id, e.organizationId, e.silo, e.biEventId ?? null, e.name, url, e.startsAt.toISOString(), posted, e.userId ?? null, e.endsAt.toISOString(), e.url?.trim() || null], // BF_SERVER_LINKEDIN_MORE_v1 - end time and join link for reminders
   );
   return { event_id: id, url, posted, ...(postError ? { post_error: postError } : {}) };
 }
