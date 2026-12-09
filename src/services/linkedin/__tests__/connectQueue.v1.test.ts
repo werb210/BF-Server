@@ -29,6 +29,9 @@ describe("LinkedIn profile links", () => {
   it("opens the profile, or a people search for the name and company", () => {
     expect(openUrlFor({ linkedin_url: "linkedin.com/in/jane" })).toBe("https://www.linkedin.com/in/jane/");
     expect(openUrlFor({ name: "Jane Doe", company_name: "Acme Paving" })).toBe("https://www.linkedin.com/search/results/people/?keywords=Jane%20Doe%20Acme%20Paving");
+    // BF_SERVER_LINKEDIN_SEARCH_NAME_v1 - a company made from the email domain is left out of the search
+    expect(openUrlFor({ name: "Dan Lanchoney", company_name: "Drladvisory", email: "dlanchoney@drladvisory.com" })).toBe("https://www.linkedin.com/search/results/people/?keywords=Dan%20Lanchoney");
+    expect(openUrlFor({ name: "Dan Lanchoney", company_name: "drladvisory.com" })).toBe("https://www.linkedin.com/search/results/people/?keywords=Dan%20Lanchoney");
   });
 });
 

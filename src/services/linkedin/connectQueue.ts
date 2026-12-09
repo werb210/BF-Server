@@ -23,11 +23,23 @@ export function normalizeLinkedInUrl(raw: unknown): string | null {
 }
 
 /** Where the Connect button goes: the saved profile, else a LinkedIn people search for the name and company. */
-export function openUrlFor(c: { linkedin_url?: string | null; name?: string | null; first_name?: string | null; last_name?: string | null; company_name?: string | null }): string {
+/** BF_SERVER_LINKEDIN_SEARCH_NAME_v1 - a company name made from an email domain ("Drladvisory" from drladvisory.com)
+ *  matches nobody on LinkedIn and turns the search up empty, so it is left out; real names ("DRL Advisory") stay. */
+export function searchableCompany(company: string | null | undefined, email?: string | null): string | null {
+  const co = String(company ?? "").trim();
+  if (!co) return null;
+  const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const domain = String(email ?? "").split("@")[1]?.split(".")[0] ?? "";
+  if (domain && squash(co) === squash(domain) && !/\s/.test(co)) return null;
+  if (/^[a-z0-9-]+\.[a-z.]{2,}$/i.test(co)) return null; // a bare domain
+  return co;
+}
+
+export function openUrlFor(c: { linkedin_url?: string | null; name?: string | null; first_name?: string | null; last_name?: string | null; company_name?: string | null; email?: string | null }): string {
   const saved = normalizeLinkedInUrl(c.linkedin_url);
   if (saved) return saved;
   const name = String(c.name ?? "").trim() || [c.first_name, c.last_name].filter(Boolean).join(" ").trim();
-  const keywords = [name, String(c.company_name ?? "").trim()].filter(Boolean).join(" ");
+  const keywords = [name, searchableCompany(c.company_name, c.email)].filter(Boolean).join(" ");
   return `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(keywords)}`;
 }
 
