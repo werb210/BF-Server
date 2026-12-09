@@ -9,6 +9,9 @@
 // Scopes: only the products the app has. Asking for one it lacks makes LinkedIn refuse the whole sign-in, so the
 // list can be changed with LINKEDIN_ADS_SCOPES (space or comma separated) once the Advertising API is approved.
 import { saveVendorKeys } from "../../integrations/vendorKeys.js";
+import { FULL_ADS_APP_SCOPES } from "./scopes.js"; // BF_SERVER_LINKEDIN_ONE_TOKEN_v1
+import { seal } from "../../social/crypto.js";
+import { linkedinUsesAdsApp } from "../../social/networks.js";
 
 export const LI_TOKEN_URL = "https://www.linkedin.com/oauth/v2/accessToken";
 export const LI_AUTH_URL = "https://www.linkedin.com/oauth/v2/authorization";
@@ -23,10 +26,8 @@ const envv = (k: string, env: NodeJS.ProcessEnv = process.env) => String(env[k] 
 /** Lead Sync, Conversions API, Matched Audiences and the Advertising API: the scopes app 264632498 ("Boreal Portal
  *  Pages") lists on its Auth tab (checked 2026-12-08). r_ads lets Connect find the ad account; r_ads_reporting feeds
  *  the spend report. */
-export const DEFAULT_ADS_SCOPES = ["r_marketing_leadgen_automation", "rw_conversions", "rw_dmp_segments", "r_ads", "r_ads_reporting", "rw_ads",
-  // BF_SERVER_LINKEDIN_EVENTS_v1 - the company pages this member runs (event and page lead forms), and creating and
-  // posting LinkedIn events as the page.
-  "r_organization_admin", "rw_events", "r_events", "w_organization_social"];
+// BF_SERVER_LINKEDIN_ONE_TOKEN_v1 - the Ads permissions plus the social-posting ones (same app, one token).
+export const DEFAULT_ADS_SCOPES = FULL_ADS_APP_SCOPES;
 
 export function adsScopes(env: NodeJS.ProcessEnv = process.env): string[] {
   const raw = envv("LINKEDIN_ADS_SCOPES", env);
@@ -84,6 +85,7 @@ async function readJson(res: Response): Promise<any> {
 
 let tokenCache: { refresh: string; token: string; expiresAt: number } | null = null;
 export function resetLinkedInTokenCacheForTests(): void { tokenCache = null; }
+export function forgetLinkedInAccessToken(): void { tokenCache = null; } // BF_SERVER_LINKEDIN_ONE_TOKEN_v1
 
 /** A fresh access token from the saved refresh token (cached until a minute before it expires). */
 export async function liAccessToken(http: Http = defaultHttp, env: NodeJS.ProcessEnv = process.env): Promise<string> {
@@ -96,7 +98,12 @@ export async function liAccessToken(http: Http = defaultHttp, env: NodeJS.Proces
     client_id: envv("LINKEDIN_ADS_CLIENT_ID", env),
     client_secret: envv("LINKEDIN_ADS_CLIENT_SECRET", env),
   });
-  const j = await readJson(await http(LI_TOKEN_URL, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body }));
+  let j: any;
+  try { j = await readJson(await http(LI_TOKEN_URL, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body })); }
+  catch (err) {
+    // BF_SERVER_LINKEDIN_ONE_TOKEN_v1 - say plainly that the saved sign-in no longer works, so the fix (Connect again) is clear.
+    throw Object.assign(new Error(`The LinkedIn sign-in no longer works (${err instanceof Error ? err.message : String(err)}). Click Connect LinkedIn again in Marketing > Ads > LinkedIn.`), { status: 401 });
+  }
   const token = String(j.access_token ?? "");
   if (!token) throw new Error("linkedin_ads_token_empty");
   tokenCache = { refresh, token, expiresAt: Date.now() + Number(j.expires_in ?? 3600) * 1000 };
@@ -190,6 +197,14 @@ export async function finishAdsConnect(db: Q, code: string, userId: string | nul
   const refreshExpiresAt = Number(tok.refresh_token_expires_in) > 0 ? new Date(Date.now() + Number(tok.refresh_token_expires_in) * 1000) : null;
   await saveVendorKeys(db, { LINKEDIN_ADS_REFRESH_TOKEN: refresh }, userId);
   tokenCache = { refresh, token: String(tok.access_token ?? ""), expiresAt: Date.now() + Number(tok.expires_in ?? 3600) * 1000 };
+  // BF_SERVER_LINKEDIN_ONE_TOKEN_v1 - the same sign-in replaces the social-posting one (LinkedIn just retired it).
+  if (linkedinUsesAdsApp()) {
+    await db.query(
+      `UPDATE social_accounts SET access_token_enc = $1, refresh_token_enc = $2, expires_at = $3, status = 'connected', last_error = NULL, updated_at = now()
+        WHERE network = 'linkedin'`,
+      [seal(String(tok.access_token ?? "")), seal(refresh), Number(tok.expires_in) > 0 ? new Date(Date.now() + Number(tok.expires_in) * 1000).toISOString() : null],
+    );
+  }
 
   const accounts = await discoverAdAccounts(http);
   let accountId = adsAccountId();

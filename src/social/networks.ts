@@ -1,6 +1,7 @@
 // BF_SERVER_v937_SOCIAL_POSTING - each network: is it set up, the sign-in link, turning the sign-in into accounts,
 // and publishing one post. Every call goes through `http` so tests can answer without the network.
 import crypto from "node:crypto";
+import { FULL_ADS_APP_SCOPES } from "../services/linkedin/scopes.js"; // BF_SERVER_LINKEDIN_ONE_TOKEN_v1
 
 export type Network = "facebook" | "instagram" | "threads" | "linkedin" | "x" | "google_business" | "bluesky";
 export const NETWORKS: Network[] = ["facebook", "instagram", "threads", "linkedin", "x", "google_business", "bluesky"];
@@ -26,6 +27,8 @@ export function linkedinPagesOn(env: NodeJS.ProcessEnv = process.env): boolean {
   return ["on", "true", "1", "yes"].includes(String(env.LINKEDIN_COMPANY_PAGES ?? "").trim().toLowerCase()) || linkedinUsesAdsApp(env);
 }
 export function linkedinScopes(env: NodeJS.ProcessEnv = process.env): string {
+  // BF_SERVER_LINKEDIN_ONE_TOKEN_v1 - on the Ads app, ask for everything Ads needs too, or LinkedIn retires the Ads sign-in.
+  if (linkedinUsesAdsApp(env)) return FULL_ADS_APP_SCOPES.join(" ");
   return linkedinPagesOn(env)
     ? "r_basicprofile w_member_social w_organization_social r_organization_social rw_organization_admin"
     : "openid profile w_member_social";

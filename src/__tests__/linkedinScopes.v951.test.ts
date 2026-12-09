@@ -25,6 +25,8 @@ describe("LinkedIn sign-in permissions", () => {
 describe("social posting through the LinkedIn Ads app", () => {
   it("turns company pages on when the ads app is the only LinkedIn app set", () => {
     expect(linkedinScopes({ LINKEDIN_ADS_CLIENT_ID: "a", LINKEDIN_ADS_CLIENT_SECRET: "b" })).toContain("w_organization_social");
+    // BF_SERVER_LINKEDIN_ONE_TOKEN_v1 - the Ads permissions too, so connecting Social never retires the Ads sign-in
+    expect(linkedinScopes({ LINKEDIN_ADS_CLIENT_ID: "a", LINKEDIN_ADS_CLIENT_SECRET: "b" })).toContain("r_marketing_leadgen_automation");
     expect(linkedinScopes({ LINKEDIN_ADS_CLIENT_ID: "a", LINKEDIN_ADS_CLIENT_SECRET: "b", LINKEDIN_CLIENT_ID: "x" })).toBe("openid profile w_member_social");
   });
 });
