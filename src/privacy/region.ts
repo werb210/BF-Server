@@ -26,7 +26,7 @@ export function classifyRegion(country: string | null, region: string | null): P
   return r === "quebec" || r === "qc" || r === "province of quebec" ? "QC" : "other";
 }
 
-type Entry = { region: PrivacyRegion; expires: number };
+type Entry = { region: PrivacyRegion; country: string | null; expires: number };
 
 export function createRegionResolver(opts: { provider?: IpIntelProvider; now?: () => number; ttlMs?: number; max?: number } = {}) {
   const provider = opts.provider ?? ipinfoProvider();
@@ -37,15 +37,19 @@ export function createRegionResolver(opts: { provider?: IpIntelProvider; now?: (
   const cache = new Map<string, Entry>();
   const keyFor = (ip: string) => createHash("sha256").update(`${salt}:${ip}`).digest("hex");
 
-  async function resolve(ip: string): Promise<PrivacyRegion> {
-    if (!ip || ip === "unknown" || !provider.configured()) return "unknown";
+  // BF_SERVER_REGION_COUNTRY_v1 - the country too, so boreal.insure can show Canadian visitors the Canada banner.
+  async function resolveDetail(ip: string): Promise<{ region: PrivacyRegion; country: string | null }> {
+    if (!ip || ip === "unknown" || !provider.configured()) return { region: "unknown", country: null };
     const key = keyFor(ip);
     const hit = cache.get(key);
-    if (hit && hit.expires > now()) return hit.region;
+    if (hit && hit.expires > now()) return { region: hit.region, country: hit.country };
     let region: PrivacyRegion = "unknown";
+    let country: string | null = null;
     try {
       const intel = await provider.lookup(ip);
       region = intel.ok ? classifyRegion(intel.country, intel.region) : "unknown";
+      const c = intel.ok ? String(intel.country ?? "").trim().toUpperCase() : "";
+      country = /^[A-Z]{2}$/.test(c) ? c : null;
     } catch {
       region = "unknown"; // a failed lookup is "unknown"; the client then uses its own fallback
     }
@@ -56,11 +60,15 @@ export function createRegionResolver(opts: { provider?: IpIntelProvider; now?: (
       while (cache.size >= max) cache.delete(cache.keys().next().value as string);
     }
     // A failed lookup is cached briefly too, so a provider outage is not hammered per page view.
-    cache.set(key, { region, expires: now() + (region === "unknown" ? Math.min(ttl, 60_000) : ttl) });
-    return region;
+    cache.set(key, { region, country, expires: now() + (region === "unknown" ? Math.min(ttl, 60_000) : ttl) });
+    return { region, country };
   }
 
-  return { resolve, size: () => cache.size, clear: () => cache.clear() };
+  async function resolve(ip: string): Promise<PrivacyRegion> {
+    return (await resolveDetail(ip)).region;
+  }
+
+  return { resolve, resolveDetail, size: () => cache.size, clear: () => cache.clear() };
 }
 
 let shared: ReturnType<typeof createRegionResolver> | null = null;
