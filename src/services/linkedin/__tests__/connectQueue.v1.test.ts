@@ -34,6 +34,10 @@ describe("LinkedIn profile links", () => {
     // BF_SERVER_LINKEDIN_SEARCH_NAME_v1 - a company made from the email domain is left out of the search
     expect(openUrlFor({ name: "Dan Lanchoney", company_name: "Drladvisory", email: "dlanchoney@drladvisory.com" })).toBe("https://www.linkedin.com/search/results/people/?keywords=Dan%20Lanchoney");
     expect(openUrlFor({ name: "Dan Lanchoney", company_name: "drladvisory.com" })).toBe("https://www.linkedin.com/search/results/people/?keywords=Dan%20Lanchoney");
+    // LINKEDIN_SEARCH_SHORT_COMPANY_v1 - legal endings dropped, first two words only
+    expect(openUrlFor({ name: "Samantha McDavid", company_name: "Kentucky Farmers Bank Corporation" })).toBe("https://www.linkedin.com/search/results/people/?keywords=Samantha%20McDavid%20Kentucky%20Farmers");
+    expect(openUrlFor({ name: "Rob Evans", company_name: "The Business Development Corporation of South Carolina" })).toBe("https://www.linkedin.com/search/results/people/?keywords=Rob%20Evans%20Business%20Development");
+    expect(openUrlFor({ name: "OC Isaac", company_name: "TruFund Financial Services, Inc." })).toBe("https://www.linkedin.com/search/results/people/?keywords=OC%20Isaac%20TruFund%20Financial");
   });
 });
 
