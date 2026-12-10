@@ -132,8 +132,8 @@ export async function setLinkedInStatus(db: Db, id: string, status: LinkedInStat
 }
 
 // ---- BF_SERVER_LINKEDIN_MORE_v1 (1) - the connection note and the first message after they accept --------------
-// LinkedIn caps a connection note at 300 characters. {first_name}, {company} and {my_name} are filled in.
-export const NOTE_MAX = 300;
+// LinkedIn caps a connection note at 200 characters on a free account. {first_name}, {company} and {my_name} are filled in.
+export const NOTE_MAX = 200; // LINKEDIN_COPY_NOTE_v1 - a free LinkedIn account allows 200 characters (Premium 300).
 export const DEFAULT_WORDING: Record<string, { note: string; message: string }> = {
   BF: {
     note: "Hi {first_name}, I'm with Boreal Financial. We help Canadian and US businesses find equipment, working capital and growth financing. I'd be glad to connect.",

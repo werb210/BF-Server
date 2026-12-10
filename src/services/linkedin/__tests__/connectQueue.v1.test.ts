@@ -89,7 +89,7 @@ describe("connection note and first message", () => {
     expect(fillWording("Hi {first_name} at {company}, {my_name}", { first_name: "Dan", company: null, my_name: "Todd" })).toBe("Hi Dan at your business, Todd");
     expect(fillWording("Hi {first_name}", { name: "Jane Doe" })).toBe("Hi Jane");
   });
-  it("gives the note for a contact, within LinkedIn's 300 characters, and the place to open", async () => {
+  it("gives the note for a contact, within LinkedIn's 200 characters, and the place to open", async () => {
     const n = await noteFor(db(), "00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002");
     expect(n?.note.startsWith("Hi Dan, I'm with Boreal Financial")).toBe(true);
     expect(n!.note.length).toBeLessThanOrEqual(NOTE_MAX);
@@ -98,7 +98,7 @@ describe("connection note and first message", () => {
     expect(DEFAULT_WORDING.BI!.note.toLowerCase()).not.toContain("insure ");
   });
   it("refuses a note longer than LinkedIn allows", async () => {
-    await expect(saveConnectWording(db(), "BF", { note: "x".repeat(301) }, null)).rejects.toThrow(/300 characters/);
+    await expect(saveConnectWording(db(), "BF", { note: "x".repeat(201) }, null)).rejects.toThrow(/200 characters/);
   });
   it("makes one task with the message written and their LinkedIn to open", async () => {
     const d = db();
