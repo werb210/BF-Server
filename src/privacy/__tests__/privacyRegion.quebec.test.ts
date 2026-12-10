@@ -57,7 +57,7 @@ describe("GET /api/privacy/region", () => {
     const { p } = provider(intel("CA", "Quebec"));
     const res = await request(await app(createRegionResolver({ provider: p }))).get("/api/privacy/region").set("X-Forwarded-For", IP);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ region: "QC" });
+    expect(res.body).toEqual({ region: "QC", country: "CA" });
     expect(res.headers["cache-control"]).toBe("private, max-age=300");
     expect(JSON.stringify(res.body)).not.toContain(IP);
     expect(logs.join("\n")).not.toContain(IP);
@@ -66,19 +66,19 @@ describe("GET /api/privacy/region", () => {
   it("answers other for the rest of Canada and the US", async () => {
     const { p } = provider(intel("US", "New York"));
     const res = await request(await app(createRegionResolver({ provider: p }))).get("/api/privacy/region").set("X-Forwarded-For", IP);
-    expect(res.body).toEqual({ region: "other" });
+    expect(res.body).toEqual({ region: "other", country: "US" }); // BF_SERVER_REGION_COUNTRY_v1
   });
 
   it("answers unknown when ipinfo is not set up or the lookup fails", async () => {
     const off = provider(intel("CA", "Quebec"), false);
-    expect((await request(await app(createRegionResolver({ provider: off.p }))).get("/api/privacy/region").set("X-Forwarded-For", IP)).body).toEqual({ region: "unknown" });
+    expect((await request(await app(createRegionResolver({ provider: off.p }))).get("/api/privacy/region").set("X-Forwarded-For", IP)).body).toEqual({ region: "unknown", country: null });
     expect(off.lookup).not.toHaveBeenCalled();
 
     const failing = provider({ ok: false, error: "timeout" });
-    expect((await request(await app(createRegionResolver({ provider: failing.p }))).get("/api/privacy/region").set("X-Forwarded-For", IP)).body).toEqual({ region: "unknown" });
+    expect((await request(await app(createRegionResolver({ provider: failing.p }))).get("/api/privacy/region").set("X-Forwarded-For", IP)).body).toEqual({ region: "unknown", country: null });
 
     const throwing = provider(async () => { throw new Error(`lookup for ${IP} failed`); });
-    expect((await request(await app(createRegionResolver({ provider: throwing.p }))).get("/api/privacy/region").set("X-Forwarded-For", IP)).body).toEqual({ region: "unknown" });
+    expect((await request(await app(createRegionResolver({ provider: throwing.p }))).get("/api/privacy/region").set("X-Forwarded-For", IP)).body).toEqual({ region: "unknown", country: null });
     expect(logs.join("\n")).not.toContain(IP);
   });
 
