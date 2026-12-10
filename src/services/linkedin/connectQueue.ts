@@ -35,11 +35,25 @@ export function searchableCompany(company: string | null | undefined, email?: st
   return co;
 }
 
+
+/** LINKEDIN_SEARCH_SHORT_COMPANY_v1 - LinkedIn matches every search word, so a full legal name
+ *  ("Kentucky Farmers Bank Corporation") finds nobody when the profile says "Kentucky Farmers Bank".
+ *  The search uses the first two words of the company with legal endings dropped. */
+export function searchCompanyWords(company: string | null): string | null {
+  if (!company) return null;
+  const words = company.replace(/[(),.]/g, " ").split(/\s+/).filter(Boolean);
+  const drop = /^(inc|incorporated|corp|corporation|co|company|llc|llp|lp|ltd|limited|plc|na|n\.a|bancorp|bancshares|holdings?|group|the|of|and|&)$/i;
+  while (words.length && drop.test(words[words.length - 1]!)) words.pop();
+  while (words.length && /^the$/i.test(words[0]!)) words.shift();
+  const out = words.slice(0, 2).join(" ");
+  return out || null;
+}
+
 export function openUrlFor(c: { linkedin_url?: string | null; name?: string | null; first_name?: string | null; last_name?: string | null; company_name?: string | null; email?: string | null }): string {
   const saved = normalizeLinkedInUrl(c.linkedin_url);
   if (saved) return saved;
   const name = String(c.name ?? "").trim() || [c.first_name, c.last_name].filter(Boolean).join(" ").trim();
-  const keywords = [name, searchableCompany(c.company_name, c.email)].filter(Boolean).join(" ");
+  const keywords = [name, searchCompanyWords(searchableCompany(c.company_name, c.email))].filter(Boolean).join(" ");
   return `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(keywords)}`;
 }
 
@@ -118,8 +132,8 @@ export async function setLinkedInStatus(db: Db, id: string, status: LinkedInStat
 }
 
 // ---- BF_SERVER_LINKEDIN_MORE_v1 (1) - the connection note and the first message after they accept --------------
-// LinkedIn caps a connection note at 300 characters. {first_name}, {company} and {my_name} are filled in.
-export const NOTE_MAX = 300;
+// LinkedIn caps a connection note at 200 characters on a free account. {first_name}, {company} and {my_name} are filled in.
+export const NOTE_MAX = 200; // LINKEDIN_COPY_NOTE_v1 - a free LinkedIn account allows 200 characters (Premium 300).
 export const DEFAULT_WORDING: Record<string, { note: string; message: string }> = {
   BF: {
     note: "Hi {first_name}, I'm with Boreal Financial. We help Canadian and US businesses find equipment, working capital and growth financing. I'd be glad to connect.",
