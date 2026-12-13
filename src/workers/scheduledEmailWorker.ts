@@ -36,6 +36,8 @@ export function startScheduledEmailWorker(pool: Pool): { stop: () => void } {
           const r = await graph.fetch(`/me/messages/${encodeURIComponent(row.draft_id)}/send`, { method: "POST" });
           if (r.ok) {
             await pool.query(`UPDATE scheduled_emails SET status = 'sent', sent_at = now() WHERE id = $1`, [row.id]);
+            // BF_SERVER_SCHEDULED_EMAIL_STATUS_v1 - on the contact it now shows as sent, at the time it went.
+            await pool.query(`UPDATE crm_email_log SET scheduled_for = NULL, created_at = now() WHERE scheduled_email_id = $1`, [row.id]);
           } else {
             const detail = (await r.text()).slice(0, 500);
             await pool.query(`UPDATE scheduled_emails SET status = 'failed', error = $2 WHERE id = $1`, [row.id, detail]);

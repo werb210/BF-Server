@@ -370,13 +370,17 @@ router.post("/mail/send", safeHandler(async (req: any, res: any) => {
   const pixelToken = randomUUID();
   const _pxBase = (process.env.SERVER_PUBLIC_URL ?? process.env.PUBLIC_SERVER_URL ?? "https://server.boreal.financial").replace(/\/+$/, "");
   bodyWithSig = `${bodyWithSig}<img src="${_pxBase}/api/track/email/${pixelToken}.gif" width="1" height="1" alt="" style="display:none;width:1px;height:1px;" />`;
+  // BF_SERVER_SCHEDULED_EMAIL_STATUS_v1 - a scheduled email is logged with its scheduled send, so the contact shows
+  // "Scheduled for ..." (with Cancel) instead of "Sent" until it actually goes.
+  let schedLink: { id: string; at: Date } | null = null;
   const logEmail = (cid: string | null, coid: string | null, siloVal: string) =>
     pool.query(
       `INSERT INTO crm_email_log
          (from_address,to_addresses,cc_addresses,bcc_addresses,subject,body_html,
-          owner_id,contact_id,company_id,silo,pixel_token)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-      [from || "", Array.isArray(to) ? to : [], Array.isArray(cc) ? cc : [], Array.isArray(bcc) ? bcc : [], mergedSubject, bodyWithSig, userId, cid, coid, siloVal, pixelToken],
+          owner_id,contact_id,company_id,silo,pixel_token,scheduled_email_id,scheduled_for)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+      [from || "", Array.isArray(to) ? to : [], Array.isArray(cc) ? cc : [], Array.isArray(bcc) ? bcc : [], mergedSubject, bodyWithSig, userId, cid, coid, siloVal, pixelToken,
+       schedLink?.id ?? null, schedLink?.at ?? null],
     );
   const message: any = {
     internetMessageHeaders: [{ name: SENT_LOGGED_HEADER, value: "1" }],
@@ -409,11 +413,12 @@ router.post("/mail/send", safeHandler(async (req: any, res: any) => {
       }
     }
     const _scheduleSilo = resolveSiloFromRequest(req);
-    await pool.query(
+    const _se = await pool.query(
       `INSERT INTO scheduled_emails (user_id, draft_id, silo, subject, to_preview, send_at, status)
-       VALUES ($1,$2,$3,$4,$5,$6,'pending')`,
+       VALUES ($1,$2,$3,$4,$5,$6,'pending') RETURNING id::text AS id`,
       [userId, dj.id, _scheduleSilo, mergedSubject, to.join(", "), when],
     );
+    schedLink = { id: _se.rows[0].id, at: when };
     try {
       if (logContactId || logCompanyId) {
         await logEmail(logContactId, logCompanyId, _scheduleSilo);
@@ -658,7 +663,7 @@ router.get("/mail/scheduled", safeHandler(async (req: any, res: any) => {
   const userId = req.user?.id ?? req.user?.userId;
   if (!userId) return res.status(401).json({ error: "unauthenticated" });
   const { rows } = await pool.query(
-    `SELECT id, subject, to_preview, send_at, status FROM scheduled_emails WHERE user_id = $1 AND status = 'pending' ORDER BY send_at ASC`,
+    `SELECT id, subject, to_preview, send_at, status, silo FROM scheduled_emails WHERE user_id = $1 AND status = 'pending' ORDER BY send_at ASC`,
     [userId],
   );
   res.json({ items: rows });
@@ -670,6 +675,8 @@ router.delete("/mail/scheduled/:id", safeHandler(async (req: any, res: any) => {
   const cur = await pool.query(`SELECT draft_id FROM scheduled_emails WHERE id = $1 AND user_id = $2 AND status = 'pending' LIMIT 1`, [req.params.id, userId]);
   if (!cur.rows.length) return res.status(404).json({ error: "not_found" });
   await pool.query(`UPDATE scheduled_emails SET status = 'canceled' WHERE id = $1 AND user_id = $2`, [req.params.id, userId]);
+  // BF_SERVER_SCHEDULED_EMAIL_STATUS_v1 - it never went out, so it leaves the contact's timeline.
+  await pool.query(`DELETE FROM crm_email_log WHERE scheduled_email_id = $1`, [req.params.id]);
   try { const graph = await getGraphForUser(pool, userId); if (graph) await graph.fetch(`/me/messages/${encodeURIComponent(cur.rows[0].draft_id)}`, { method: "DELETE" }); } catch { /* non-fatal */ }
   res.json({ ok: true });
 }));
