@@ -21,7 +21,10 @@ router.get("/", safeHandler(async (req: any, res: any) => {
             -- BF_SERVER_BLOCK_EMAIL_OPEN_COUNT_v1 — surface per-email open analytics.
             (SELECT count(*)::int FROM email_open_events ev WHERE ev.email_log_id = crm_email_log.id) AS open_count,
             (SELECT min(opened_at)  FROM email_open_events ev WHERE ev.email_log_id = crm_email_log.id) AS first_opened_at,
-            (SELECT max(opened_at)  FROM email_open_events ev WHERE ev.email_log_id = crm_email_log.id) AS last_opened_at
+            (SELECT max(opened_at)  FROM email_open_events ev WHERE ev.email_log_id = crm_email_log.id) AS last_opened_at,
+            -- BF_SERVER_SCHEDULED_EMAIL_STATUS_v1 - pending / failed for a scheduled email still waiting to go.
+            scheduled_email_id, scheduled_for,
+            (SELECT se.status FROM scheduled_emails se WHERE se.id = crm_email_log.scheduled_email_id) AS schedule_status
      FROM crm_email_log WHERE ${where.join(" AND ")}
      ORDER BY created_at DESC LIMIT 200`,
     params,
