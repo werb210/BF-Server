@@ -60,9 +60,19 @@ export function parseAutoReply(subject: string, body: string, from: string, head
     const key = email.toLowerCase();
     if (seen.has(key) || GENERIC.test(key) || !sameCompany(key, from)) continue;
     seen.add(key);
-    const after = main.slice((m.index ?? 0) + m[0].length, (m.index ?? 0) + m[0].length + 30);
-    const phone = PHONE.exec(after)?.[0]?.replace(/^[\s(]+/, "").trim() ?? null;
-    referrals.push({ email: key, name: nameBefore(main, m.index ?? 0), phone });
+    const at = m.index ?? 0;
+    const after = main.slice(at + m[0].length, at + m[0].length + 30);
+    // BF_SERVER_AUTO_REPLY_PHONE_BEFORE_v1 (Todd 2026-12-13) - "Susan Ferguson, 602-508-3729, sferguson@..." and
+    // "Ally Toal at 818-312-8350 or ally@..." give the phone (and the name) before the address, not after it.
+    const beforeText = main.slice(Math.max(0, at - 45), at);
+    const phoneBefore = [...beforeText.matchAll(new RegExp(PHONE.source, "g"))].pop();
+    const phone = (PHONE.exec(after)?.[0] ?? phoneBefore?.[0] ?? null)?.replace(/^[\s(]+/, "").trim() ?? null;
+    let name = nameBefore(main, at);
+    if (!name && phoneBefore) {
+      const p = Math.max(0, at - 45) + (phoneBefore.index ?? 0);
+      name = nameBefore(main.slice(0, p).replace(/\s*(at|on|or|,|:|-|–|—)?\s*(phone|tel|cell|mobile|direct)?[\s.:]*$/i, ""), p);
+    }
+    referrals.push({ email: key, name, phone });
     if (referrals.length >= 5) break;
   }
   return { autoReply: true, left: LEFT.test(main), referrals };
