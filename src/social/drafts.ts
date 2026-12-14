@@ -53,7 +53,7 @@ export async function draftPosts(db: Q, silo: string, input: { kind?: unknown; n
     }
     facts += "\nExplain briefly what this news means for business owners who need financing (or, for lenders, for their borrowers).";
   }
-  if (kind === "pgi") facts = "Explain personal guarantee insurance simply: business owners often must personally guarantee a business loan; this insurance can cover part of what they would owe under that guarantee, which helps hesitant owners say yes and lenders close more deals. Optional, never a condition of a loan.";
+  if (kind === "pgi") facts = "Explain personal guarantee insurance simply: business owners often must personally guarantee a business loan; this insurance can cover part of what they would owe under that guarantee, which helps hesitant owners say yes and lenders close more deals.";
   if (kind === "custom" && !notes) throw Object.assign(new Error("Write a few words about what the post should say."), { status: 400 });
   const prompt = [
     `Write 3 different LinkedIn posts for ${b.name}. ${b.about}`,
