@@ -15,6 +15,13 @@ describe("people named in auto-replies", () => {
     ]);
   });
 
+  // BF_SERVER_AUTO_REPLY_PHONE_BEFORE_v1
+  it("takes a phone (and name) written before the address", () => {
+    const r = parseAutoReply("Automatic reply: PGI", "I am out of the office until Monday. For urgent matters please contact Susan Ferguson, 602-508-3729, sferguson@bncbank.com.", "jdoe@bncbank.com");
+    expect(r.referrals).toEqual([{ email: "sferguson@bncbank.com", name: "Susan Ferguson", phone: "602-508-3729" }]);
+    const r2 = parseAutoReply("Out of Office", "I am out of the office. Please reach Ally Toal at 818-312-8350 or ally@apexlf.com.", "bob@apexlf.com");
+    expect(r2.referrals).toEqual([{ email: "ally@apexlf.com", name: "Ally Toal", phone: "818-312-8350" }]);
+  });
   it("knows the sender has retired and keeps team inboxes", () => {
     const r = parseAutoReply("Automatic reply: Hello",
       "My last day of employment with Dakota Business Lending is April 15th. I have transitioned into retirement. For new loan projects in North Dakota please contact Emily Schroeder at eschroeder@dakotabusinesslending.com. For existing loan servicing questions contact servicing@dakotabusinesslending.com.",
