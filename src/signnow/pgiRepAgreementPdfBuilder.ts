@@ -117,7 +117,7 @@ export const PGI_REP_AGREEMENT_SECTIONS: Array<{ heading: string; paragraphs: st
   ] },
   { heading: "5. Introducer Obligations", paragraphs: ["The Introducer will:"], bullets: [
     "act only within Section 2, and make no promise, representation or commitment on behalf of Boreal or the Carrier;",
-    "describe PGI only as optional for the borrower and never as a condition of any loan;",
+    "describe PGI only as set out in material Boreal supplies or approves in writing;",
     "obtain an Introduced Party's consent before passing its contact details to Boreal, and comply with all laws that apply to its own activities, including privacy, anti-spam and telemarketing laws;",
     "not use the name, logo or trademarks of Boreal or the Carrier except in material Boreal supplies or approves in writing;",
     "not charge an Introduced Party, or any borrower, a fee in connection with an introduction; and",
