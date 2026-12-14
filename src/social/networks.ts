@@ -200,7 +200,7 @@ export async function refreshIfNeeded(a: Live, http: Http = defaultHttp): Promis
   return null;
 }
 
-export type PostInput = { text: string; link: string | null; image: string | null; reshareOf?: string | null };
+export type PostInput = { text: string; link: string | null; image: string | null; reshareOf?: string | null; linkTitle?: string | null; linkDescription?: string | null };
 export type Published = { external_id: string; url: string | null; note?: string };
 
 // BF_SERVER_SOCIAL_PICTURE_FETCH_v1 - news sites (Financial Post and others) refuse a picture request with no browser
@@ -290,10 +290,13 @@ export async function publish(a: Live, post: PostInput, http: Http = defaultHttp
         method: "POST",
         headers: { Authorization: `Bearer ${t}`, "Content-Type": "application/json", "LinkedIn-Version": linkedinVersion(), "X-Restli-Protocol-Version": "2.0.0" },
         body: JSON.stringify({
-          author: a.external_id, commentary: imageUrn && post.link ? withLink(post) : post.text, visibility: "PUBLIC", lifecycleState: "PUBLISHED", isReshareDisabledByAuthor: false,
+          author: a.external_id, commentary: post.text, visibility: "PUBLIC", lifecycleState: "PUBLISHED", isReshareDisabledByAuthor: false,
           distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] },
-          ...(imageUrn ? { content: { media: { id: imageUrn, title: post.text.split("\n")[0].slice(0, 200) } } }
-            : post.link ? { content: { article: { source: post.link, title: post.text.split("\n")[0].slice(0, 200) } } } : {}),
+          // BF_SERVER_SOCIAL_HEADLINE_v1 - a link always posts as LinkedIn's article card: the article's own headline
+          // (and summary), with the picture as its thumbnail; the person's message sits above it.
+          ...(post.link ? { content: { article: { source: post.link, title: (post.linkTitle || post.text.split("\n")[0]).slice(0, 200),
+                ...(post.linkDescription ? { description: post.linkDescription.slice(0, 400) } : {}), ...(imageUrn ? { thumbnail: imageUrn } : {}) } } }
+            : imageUrn ? { content: { media: { id: imageUrn, title: post.text.split("\n")[0].slice(0, 200) } } } : {}),
         }),
       });
       if (!res.ok) { const b: any = await res.json().catch(() => ({})); throw new Error(String(b?.message ?? `LinkedIn refused the post (${res.status})`).slice(0, 300)); }

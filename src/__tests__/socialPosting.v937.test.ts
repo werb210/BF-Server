@@ -64,6 +64,14 @@ describe("publishing to each network", () => {
     expect(r.external_id).toBe("urn:li:share:7");
     expect(JSON.parse(String(calls[0].init?.body))).toMatchObject({ author: "urn:li:person:abc", content: { article: { source: "https://boreal.financial/x" } } });
   });
+  // BF_SERVER_SOCIAL_HEADLINE_v1
+  it("LinkedIn shows the article's own headline under the message", async () => {
+    const { http, calls } = fakeHttp([[/rest\/posts$/, () => new Response(null, { status: 201, headers: { "x-restli-id": "urn:li:share:12" } })]]);
+    await publish(live("linkedin", { external_id: "urn:li:person:abc" }), { text: "My take on this", link: "https://b.test/a", image: null, linkTitle: "Banks lean on guarantees", linkDescription: "Summary" }, http);
+    const body = JSON.parse(String(calls[0].init?.body));
+    expect(body.commentary).toBe("My take on this");
+    expect(body.content.article).toEqual({ source: "https://b.test/a", title: "Banks lean on guarantees", description: "Summary" });
+  });
   // BF_SERVER_LINKEDIN_MORE_v1 (4)
   it("LinkedIn re-shares a company post on a staff profile", async () => {
     const { http, calls } = fakeHttp([[/rest\/posts$/, () => new Response(null, { status: 201, headers: { "x-restli-id": "urn:li:share:11" } })]]);
@@ -86,7 +94,7 @@ describe("publishing to each network", () => {
     expect(h["User-Agent"]).toMatch(/Mozilla/);
     expect(h.Accept).not.toContain("webp");
     expect(h.Referer).toBe("https://financialpost.com/");
-    expect(JSON.parse(String(calls[3].init?.body)).content.media.id).toBe("urn:li:image:1");
+    expect(JSON.parse(String(calls[3].init?.body)).content.article).toMatchObject({ source: "https://financialpost.com/news/x", thumbnail: "urn:li:image:1" });
   });
   it("LinkedIn still posts, with the link, when the picture cannot be downloaded", async () => {
     const { http, calls } = fakeHttp([

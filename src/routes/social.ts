@@ -126,7 +126,8 @@ router.post("/posts", canPost, needCrypto, safeHandler(async (req: any, res: any
   }
   const silo = resolveSiloFromRequest(req);
   try {
-    const post = await createPost(pool as any, silo, { body, link_url: url(b.link_url), image_url: image(b.image_url), account_ids: ids, scheduled_at: when }, userIdOf(req));
+    const post = await createPost(pool as any, silo, { body, link_url: url(b.link_url), image_url: image(b.image_url), account_ids: ids, scheduled_at: when,
+      link_title: String(b.link_title ?? "").trim().slice(0, 200) || null, link_description: String(b.link_description ?? "").trim().slice(0, 400) || null }, userIdOf(req));
     if (when) return res.status(201).json({ ok: true, post });
     return res.status(201).json({ ok: true, post: await publishPost(pool as any, post.id) });
   } catch (err: any) {
