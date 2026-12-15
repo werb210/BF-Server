@@ -170,3 +170,31 @@ describe("it is authenticated and silo-scoped like everything else", () => {
     expect(ROUTES).toContainEqual({ method: "GET", path: "/api/widget/summary", roles: [ROLES.ADMIN, ROLES.STAFF] });
   });
 });
+
+// BF_SERVER_MARKETING_WIDGET_v1 - the marketing widget's figures come from BI-Server with the caller's own token.
+describe("GET /api/widget/marketing", () => {
+  it("passes the staff token on to BI-Server and returns its figures", async () => {
+    const seen: any[] = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url: any, init: any) => { seen.push([String(url), init?.headers]); return new Response(JSON.stringify({ registered: 640 }), { status: 200 }); }) as any;
+    try {
+      const app = express();
+      app.use("/api/widget", widgetSummaryRoutes);
+      const res = await request(app).get("/api/widget/marketing").set("Authorization", `Bearer ${token()}`);
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ registered: 640 });
+      expect(seen[0][0]).toMatch(/\/api\/v1\/bi\/widget\/marketing$/);
+      expect(seen[0][1].Authorization).toBe(`Bearer ${token()}`);
+    } finally { globalThis.fetch = real; }
+  });
+  it("says BI is unavailable when BI-Server fails", async () => {
+    const real = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => new Response("no", { status: 500 })) as any;
+    try {
+      const app = express();
+      app.use("/api/widget", widgetSummaryRoutes);
+      const res = await request(app).get("/api/widget/marketing").set("Authorization", `Bearer ${token()}`);
+      expect(res.status).toBe(502);
+    } finally { globalThis.fetch = real; }
+  });
+});

@@ -155,4 +155,22 @@ router.get("/summary", requireAuth, scopedRequest, safeHandler(async (req: any, 
   });
 }));
 
+// BF_SERVER_MARKETING_WIDGET_v1 (Todd 2026-12-15) - the iPad "Boreal Marketing" widget signs in here (BF), so this passes
+// its own staff token on to BI-Server, where the PGI marketing figures live. Nothing is computed or stored here.
+router.get("/marketing", requireAuth, safeHandler(async (req: any, res: any) => {
+  const base = (process.env.BI_SERVER_URL || "https://bi-server-cse0apamgkheb9d5.canadacentral-01.azurewebsites.net").replace(/\/+$/, "");
+  try {
+    const r = await fetch(`${base}/api/v1/bi/widget/marketing`, {
+      headers: { Authorization: String(req.headers.authorization ?? ""), "X-Silo": "BI", Accept: "application/json" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    const body = await r.json().catch(() => null);
+    res.set("Cache-Control", "no-store");
+    return res.status(r.ok ? 200 : 502).json(r.ok ? body : { ok: false, error: "bi_unavailable" });
+  } catch (err) {
+    console.warn("[widget] marketing figures from BI-Server failed", { message: err instanceof Error ? err.message : String(err) });
+    return res.status(502).json({ ok: false, error: "bi_unavailable" });
+  }
+}));
+
 export default router;
