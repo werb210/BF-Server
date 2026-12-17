@@ -15,9 +15,11 @@ export function workEmailDomain(email: unknown): string | null {
 }
 
 /** "acme-steel.ca" -> "Acme Steel". */
+import { prettyCompany } from "../../lib/guessNames.js";
+
 export function companyNameFromDomain(domain: string): string {
   const label = domain.split(".")[0] ?? domain;
-  return label.split(/[-_]+/).filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ") || domain;
+  return prettyCompany(label) || domain;
 }
 
 export type CompanyLink = { company_id: string; created: boolean; domain: string } | null;
