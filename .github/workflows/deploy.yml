@@ -100,11 +100,13 @@ jobs:
                ".github/*" \
                ".env"
 
-      # Azure login (service principal from AZURE_CREDENTIALS)
+      # BF_SERVER_DEPLOY_SPLIT_SECRET_v1 (2026-12-17) - was creds: secrets.AZURE_CREDENTIALS, a JSON blob that had
+      # to be hand-edited each time the client secret on app registration "github-deploy-secret" expired. Now the
+      # secret value and the subscription id are two plain secrets; the client and tenant ids are not secret.
       - name: Azure Login
         uses: azure/login@v2
         with:
-          creds: ${{ secrets.AZURE_CREDENTIALS }}
+          creds: '{"clientId":"923aa72e-38af-42ea-b881-b727e7af1647","clientSecret":"${{ secrets.AZURE_CLIENT_SECRET }}","subscriptionId":"${{ secrets.AZURE_SUBSCRIPTION_ID }}","tenantId":"b585ab8e-bd39-449d-9210-479a9c989bb2"}'
 
       - name: Deploy to Azure
         uses: azure/webapps-deploy@v3
