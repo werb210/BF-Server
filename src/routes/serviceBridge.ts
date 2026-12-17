@@ -327,7 +327,7 @@ router.get("/mail/replies", safeHandler(async (req: any, res: any) => {
       // BF_SERVER_ENGAGEMENT_v1 - plus the subject and the reply's own opening lines, so BI can label the reply and show it
       // on the follow-up queue (quoted history and signatures are cut off).
       return { from, at: m.receivedDateTime ?? null, subject: String(m.subject ?? "").slice(0, 300), snippet: replyBody(m.body?.content, 600),
-        ...(info.autoReply ? { auto_reply: true, left: info.left, referrals: info.referrals } : {}) };
+        ...(info.autoReply ? { auto_reply: true, left: info.left, referrals: info.referrals, phone_only: info.phoneOnly ?? [] } : {}) };
     })
     .filter((m) => m.from && m.from !== mailbox && m.at);
   return res.json({ ok: true, connected: true, replies });

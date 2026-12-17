@@ -3,7 +3,10 @@
 // email flow can add them, and says whether the sender has left the company. Only addresses at the sender's own company
 // (same domain) are taken; nothing else from the message leaves this server.
 export type Referral = { email: string; name: string | null; phone: string | null };
-export type AutoReplyInfo = { autoReply: boolean; left: boolean; referrals: Referral[] };
+/** BF_SERVER_AUTO_REPLY_PHONE_ONLY_v1 (Todd 2026-12-17) - a colleague named with a phone number but no email address
+ *  ("please contact Lina Roberge 514-286-4555"): added as a contact to call. */
+export type PhoneReferral = { name: string; phone: string };
+export type AutoReplyInfo = { autoReply: boolean; left: boolean; referrals: Referral[]; phoneOnly?: PhoneReferral[] };
 
 const AUTO_SUBJECT = /^\s*(automatic reply|auto(matic)?[- ]?reply|out of (the )?office|ooo\b|autoreply|away from (the )?office|réponse automatique)/i;
 // BF_SERVER_AUTO_REPLY_DETECTION_v2 (Todd 2026-11-30) - out-of-office notes and help-desk acknowledgements ("Thank you for
@@ -75,5 +78,19 @@ export function parseAutoReply(subject: string, body: string, from: string, head
     referrals.push({ email: key, name, phone });
     if (referrals.length >= 5) break;
   }
-  return { autoReply: true, left: LEFT.test(main), referrals };
+  // BF_SERVER_AUTO_REPLY_PHONE_ONLY_v1 - a full name followed by a phone number, with no address of their own.
+  const phoneOnly: PhoneReferral[] = [];
+  const digits = (x: string | null) => String(x ?? "").replace(/\D/g, "").slice(-10);
+  const known = new Set(referrals.flatMap((x) => [x.name?.toLowerCase() ?? "", digits(x.phone)]).filter(Boolean));
+  const NAMED_PHONE = new RegExp(`([A-Z][a-zA-Z'’-]+(?: [A-Z][a-zA-Z'’-]+){1,2})[ \t]*(?:at|on|:|,|-|–|—|\\()?[ \t]*(${PHONE.source})`, "g");
+  for (const m of main.matchAll(NAMED_PHONE)) {
+    const name = m[1]!.trim();
+    if (/^(Please|Contact|For|Thank|Email|Office|Mobile|Phone|Cell|Direct|Toll|Fax|Main|Support|Customer|Dealer)\b/.test(name)) continue;
+    const phone = m[2]!.replace(/^[\s(]+/, "").trim();
+    if (known.has(name.toLowerCase()) || known.has(digits(phone))) continue;
+    known.add(name.toLowerCase()); known.add(digits(phone));
+    phoneOnly.push({ name, phone });
+    if (phoneOnly.length >= 3) break;
+  }
+  return { autoReply: true, left: LEFT.test(main), referrals, ...(phoneOnly.length ? { phoneOnly } : {}) };
 }
