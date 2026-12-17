@@ -1,6 +1,6 @@
 // BF_SERVER_ENGAGEMENT_v1
 import { describe, expect, it } from "vitest";
-import { isOutsideSender, sentTo } from "../replyCatcher.js";
+import { isKbReply, isOutsideSender, sentTo } from "../replyCatcher.js";
 import { digestDue } from "../engagementWorker.js";
 import { classifyReply } from "../classifyReply.js";
 
@@ -34,5 +34,12 @@ describe("BF_SERVER_REPLY_STOP_UNSUBSCRIBE_v1", () => {
     expect(classifyReply("Re: Where the details come from", "STOP\n\nBest Regards\nEdward DeAngelis")).toBe("unsubscribe");
     expect(classifyReply("Re: hi", "Remove me.")).toBe("unsubscribe");
     expect(classifyReply("Re: hi", "Stop by our office next week")).not.toBe("unsubscribe");
+  });
+});
+
+describe("BF_SERVER_PGI_KB_REPLY_v1", () => {
+  it("recognises a reply to a knowledge-base questions email", () => {
+    expect(isKbReply("RE: 2 new PGI questions from boreal.insure [PGI-Q A1B2C3]")).toBe(true);
+    expect(isKbReply("Re: PGI Outreach")).toBe(false);
   });
 });

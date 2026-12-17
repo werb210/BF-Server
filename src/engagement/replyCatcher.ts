@@ -5,7 +5,7 @@
 import type { Pool } from "pg";
 import { getGraphForUser } from "../modules/o365/graphClient.js";
 import { claimedTick } from "../workers/claim.js";
-import { noteReply, noteStaffResponse } from "./notify.js";
+import { noteReply, noteStaffResponse, postBi } from "./notify.js";
 
 const TICK_MS = 5 * 60_000;
 const LOOKBACK_MIN = 30;
@@ -13,6 +13,11 @@ const INTERNAL = /@(boreal\.financial|boreal\.insure|keystonecrm\.online)$/i;
 const NOREPLY = /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|notifications?)@/i;
 
 type Msg = { id?: string; internetMessageId?: string; from?: { emailAddress?: { address?: string } }; receivedDateTime?: string; subject?: string; body?: { content?: string } };
+
+/** BF_SERVER_PGI_KB_REPLY_v1 - a reply to a knowledge-base questions email carries its code in the subject. */
+export function isKbReply(subject: unknown): boolean {
+  return /\[PGI-Q [0-9A-F]{6}\]/i.test(String(subject ?? ""));
+}
 
 export function isOutsideSender(email: string): boolean {
   const e = String(email ?? "").trim().toLowerCase();
@@ -78,6 +83,13 @@ export async function catchReplies(pool: Pool, now = new Date()): Promise<{ mess
       const fresh = await pool.query(`INSERT INTO crm_reply_catch_seen (message_id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING 1`, [key.slice(0, 500)]);
       if (!fresh.rowCount) continue;
       out.messages += 1;
+      // BF_SERVER_PGI_KB_REPLY_v1 (Todd 2026-12-17) - PGI America's reply to a knowledge-base email ("[PGI-Q XXXXXX]" in the
+      // subject) is answers for boreal.insure/questions, not an outreach reply: BI-Server files them for staff review.
+      if (isKbReply(m.subject)) {
+        const kb = await postBi("/kb/reply", { subject: m.subject ?? "", body: m.body?.content ?? "", from, at: m.receivedDateTime });
+        if (kb?.ok) out.filed += 1;
+        continue;
+      }
       // An out-of-office is not an answer (the flows deal with "has left" and the colleagues it names).
       if (parseAutoReply(String(m.subject ?? ""), String(m.body?.content ?? ""), from).autoReply) continue;
       const r = await noteReply(pool, { email: from, at: new Date(m.receivedDateTime), subject: m.subject ?? null, body: m.body?.content ?? null, mailbox: b.box || null });
