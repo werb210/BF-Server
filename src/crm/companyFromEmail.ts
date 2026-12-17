@@ -13,6 +13,8 @@ type Q = Pick<Pool, "query">;
 const SKIP = [...new Set([...FREE_EMAIL_DOMAINS, ...DISPOSABLE_DOMAINS].map((d) => d.toLowerCase()))];
 const STOP = new Set(["example.com", "example.org", "test.com", "localhost"]);
 
+import { prettyCompany, nameFromAddress, isGuessedName } from "../lib/guessNames.js";
+
 export function emailDomain(email: unknown): string | null {
   const m = /@([a-z0-9.-]+\.[a-z]{2,})\s*$/i.exec(String(email ?? "").trim());
   if (!m) return null;
@@ -20,13 +22,12 @@ export function emailDomain(email: unknown): string | null {
   return SKIP.includes(d) || STOP.has(d) ? null : d;
 }
 
-/** "signnow.com" -> "Signnow"; "allen-capital.co.uk" -> "Allen Capital"; "firstnational.ca" -> "Firstnational". */
+/** "signnow.com" -> "Signnow"; "allen-capital.co.uk" -> "Allen Capital"; "armadafinancial.com" -> "Armada Financial". */
 export function companyNameFromDomain(domain: string): string {
   const parts = domain.toLowerCase().split(".");
   // drop the TLD, and a second-level like co / com / org / gc in co.uk, com.au, gc.ca
   let core = parts.length > 2 && /^(co|com|org|net|gov|gc|ac)$/.test(parts[parts.length - 2]!) ? parts[parts.length - 3]! : parts[parts.length - 2] ?? parts[0]!;
-  core = core.replace(/[_-]+/g, " ").trim();
-  return core.split(" ").filter(Boolean).map((w) => w[0]!.toUpperCase() + w.slice(1)).join(" ");
+  return prettyCompany(core);
 }
 
 const HOST_SQL = (col: string) => `lower(regexp_replace(regexp_replace(coalesce(${col}, ''), '^https?://(www\\.)?', ''), '[/:?#].*$', ''))`;
@@ -85,11 +86,45 @@ export async function linkCompaniesFromEmail(db: Q, limit = 500): Promise<{ link
   return { linked, created };
 }
 
+/** BF_SERVER_GUESS_NAMES_v1 - re-name companies and contacts that were named from an email address the old way
+ *  ("Armadafinancial", "Ddoyle") with the better guess ("Armada Financial", "D Doyle"). Names typed by staff are left. */
+export async function fixGuessedNames(db: Q, limit = 500): Promise<{ companies: number; contacts: number }> {
+  let companies = 0, contacts = 0;
+  const co = await db.query(
+    `SELECT id::text AS id, name, domain FROM companies WHERE domain IS NOT NULL AND name ~ '^[A-Z][a-z]+$' LIMIT $1`, [limit]);
+  for (const r of co.rows as Array<{ id: string; name: string; domain: string }>) {
+    const core = r.domain.toLowerCase().split(".").find((x) => !/^(www|mail|email)$/.test(x)) ?? "";
+    const old = core ? core.charAt(0).toUpperCase() + core.slice(1) : "";
+    const next = companyNameFromDomain(r.domain);
+    if (r.name !== old || next === old) continue;
+    const u = await db.query(`UPDATE companies SET name = $2, updated_at = now() WHERE id = $1::uuid AND name = $3`, [r.id, next, old]);
+    if (u.rowCount) {
+      companies += 1;
+      await db.query(`UPDATE contacts SET company_name = $2, updated_at = now() WHERE company_id = $1::uuid AND company_name = $3`, [r.id, next, old]);
+    }
+  }
+  const ct = await db.query(
+    `SELECT id::text AS id, name, email FROM contacts
+      WHERE merged_into_id IS NULL AND email LIKE '%@%' AND coalesce(name, '') !~ ' ' LIMIT $1`, [limit * 2]);
+  for (const r of ct.rows as Array<{ id: string; name: string | null; email: string }>) {
+    if (!isGuessedName(r.name, r.email)) continue;
+    const next = nameFromAddress(r.email);
+    if (!next || next === r.name || next.includes("@")) continue;
+    const [first, ...rest] = next.split(/\s+/);
+    const u = await db.query(`UPDATE contacts SET name = $2, first_name = $3, last_name = $4, updated_at = now() WHERE id = $1::uuid AND name IS NOT DISTINCT FROM $5`,
+      [r.id, next, first, rest.join(" "), r.name]);
+    contacts += u.rowCount ?? 0;
+  }
+  return { companies, contacts };
+}
+
 export function startCompanyFromEmailWorker(pool: Pool): { stop: () => void } {
   const tick = claimedTick("company_from_email", async () => {
     try {
       const out = await linkCompaniesFromEmail(pool);
       if (out.linked || out.created) console.log(JSON.stringify({ event: "company_from_email", ...out }));
+      const fixed = await fixGuessedNames(pool);
+      if (fixed.companies || fixed.contacts) console.log(JSON.stringify({ event: "guessed_names_fixed", ...fixed }));
     } catch (e) {
       console.error("[company-from-email] tick failed", e instanceof Error ? e.message : e);
     }

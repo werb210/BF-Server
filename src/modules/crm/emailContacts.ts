@@ -12,6 +12,7 @@ import { readSetting, writeSetting, type Q } from "../../settingsPack/common.js"
 import { FREE_EMAIL_DOMAINS } from "../crmUnify/webSource.js";
 import { crmActorSource } from "../../lib/crmActor.js";
 import { parseSignature, type Signature } from "./emailSignature.js";
+import { nameFromAddress, isGuessedName, looksLikePersonName } from "../../lib/guessNames.js";
 
 export type CreateFromSent = "off" | "work" | "all";
 export type EmailContactSettings = { create_from_sent: CreateFromSent; enrich_from_signatures: boolean };
@@ -50,13 +51,7 @@ export function isFreeMail(address: string): boolean {
   return FREE_EMAIL_DOMAINS.has(d);
 }
 
-/** A readable name for an address when Outlook gave none: "jane.doe@x.com" -> "Jane Doe". */
-export function nameFromAddress(address: string): string {
-  const local = String(address.split("@")[0] ?? address);
-  const guess = local.replace(/[._-]+/g, " ").replace(/[0-9]+/g, " ").trim().replace(/\s+/g, " ")
-    .split(" ").map((w) => (w ? w.charAt(0).toUpperCase() + w.slice(1) : w)).join(" ").trim();
-  return guess || address;
-}
+export { nameFromAddress } from "../../lib/guessNames.js";
 
 export type Recipient = { address: string; name?: string | null };
 
@@ -131,6 +126,17 @@ export async function enrichFromSignature(pool: Pool, sender: { address: string;
   );
   if (!contacts.rows.length) return 0;
   let changed = 0;
+  // BF_SERVER_GUESS_NAMES_v1 - a name guessed from the address ("Ddoyle") is replaced by the name on their own email.
+  const real = String(sender.name ?? "").trim();
+  if (looksLikePersonName(real)) {
+    for (const c of contacts.rows as any[]) {
+      if (!isGuessedName(c.name, address)) continue;
+      const [first, ...rest] = real.split(/\s+/);
+      const r = await pool.query(`UPDATE contacts SET name = $2, first_name = $3, last_name = $4, updated_at = now() WHERE id = $1 AND name IS NOT DISTINCT FROM $5`,
+        [c.id, real, first, rest.join(" "), c.name]);
+      if (r.rowCount) { changed += r.rowCount; c.name = real; }
+    }
+  }
   for (const c of contacts.rows as any[]) {
     const sig = parseSignature(body, String(sender.name ?? "").trim() || String(c.name ?? ""));
     const fills = signatureFills(c, sig);

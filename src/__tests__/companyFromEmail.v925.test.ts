@@ -14,7 +14,7 @@ describe("company from email domain", () => {
   it("names the company from the domain", () => {
     expect(companyNameFromDomain("signnow.com")).toBe("Signnow");
     expect(companyNameFromDomain("allen-capital.co.uk")).toBe("Allen Capital");
-    expect(companyNameFromDomain("firstnational.ca")).toBe("Firstnational");
+    expect(companyNameFromDomain("firstnational.ca")).toBe("First National");
     expect(companyNameFromDomain("mail.versapay.com".replace(/^mail\./, ""))).toBe("Versapay");
   });
 });
