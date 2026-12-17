@@ -189,11 +189,12 @@ export async function createCallTasks(db: Db): Promise<number> {
   const r = await db.query(
     `UPDATE crm_flow_members m SET task_created_at = now()
        FROM crm_flows f, contacts c
-      WHERE m.flow_id = f.id AND c.id = m.contact_id AND m.track = 'clicked' AND m.task_created_at IS NULL AND m.failures < ${MAX_FAILURES}
+      WHERE m.flow_id = f.id AND c.id = m.contact_id AND f.silo NOT IN ('BI','BRM','PGI') AND c.silo=f.silo AND m.track = 'clicked' AND m.task_created_at IS NULL AND m.failures < ${MAX_FAILURES}
       RETURNING m.id, m.contact_id, f.silo, f.name AS flow_name, f.owner_user_id, c.name, c.company_name, c.phone, c.owner_id`,
   );
   let made = 0;
   for (const row of r.rows) {
+    if (["BI","BRM","PGI"].includes(row.silo)) continue;
     const who = [row.name, row.company_name].filter(Boolean).join(", ");
     await timeline(db, row.contact_id, "flow_clicked", { body: `Clicked a link in the "${row.flow_name}" emails. Call them.`, flow_member_id: row.id });
     const assignee = row.owner_user_id ?? row.owner_id ?? null;

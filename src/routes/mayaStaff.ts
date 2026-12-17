@@ -1,3 +1,4 @@
+import { denyPgiAi } from "../pgi/communications.js";
 // BF_SERVER_BLOCK_v214_MAYA_STAFF_PIPELINE_QUERY_v1
 // Routes called by the agent (Maya service) on behalf of staff
 // audience. Service-JWT-authed with the shared JWT_SECRET. Every
@@ -21,6 +22,10 @@ import { logWarnSwallowed } from "../lib/logWarnSwallowed.js"; // BF_SERVER_SILE
 import { productCategoryLabel } from "../modules/applications/productCategoryChange.js"; // BF_SERVER_v887_PRODUCT_LABELS
 
 const router = Router();
+
+// Authenticate before resolving any saved communication target.
+const externalTool = (req: Request, res: Response, next: import("express").NextFunction) =>
+  verifyMayaService(req) ? denyPgiAi(req,res,next) : next();
 
 // BF_SERVER_MAYA_INSIGHTS_v655 - exported for mayaStaffInsights.ts.
 export function verifyMayaService(req: Request): { source: string } | null {
@@ -388,7 +393,7 @@ router.post(
 
 // BF_SERVER_MAYA_STAFF_DRAFT_EMAIL — record a staff email draft (suggest-then-approve; never sends).
 router.post(
-  "/staff/draft-email",
+  "/staff/draft-email", externalTool,
   safeHandler(async (req: Request, res: Response) => {
     if (!verifyMayaService(req)) {
       return res.status(401).json({ ok: false, error: "service_jwt_required" });
@@ -482,7 +487,7 @@ router.post(
 // (draft, then approved=true) calls this twice with the same text, so an
 // identical pending, unexpired row for the same staff user is reused.
 router.post(
-  "/staff/send-sms",
+  "/staff/send-sms", externalTool,
   safeHandler(async (req: Request, res: Response) => {
     if (!verifyMayaService(req)) {
       return res.status(401).json({ ok: false, error: "service_jwt_required" });
@@ -537,7 +542,7 @@ router.post(
 
 // BF_SERVER_MAYA_STAFF_CALL_INITIATE — resolve number + audit; returns a dial directive (live calling wired later).
 router.post(
-  "/staff/call-initiate",
+  "/staff/call-initiate", externalTool,
   safeHandler(async (req: Request, res: Response) => {
     if (!verifyMayaService(req)) {
       return res.status(401).json({ ok: false, error: "service_jwt_required" });
@@ -1239,7 +1244,7 @@ router.post(
 
 // 32. docs.request_draft — draft (NOT send) a missing-document request message.
 router.post(
-  "/staff/docs-request-draft",
+  "/staff/docs-request-draft", externalTool,
   safeHandler(async (req: Request, res: Response) => {
     if (!verifyMayaService(req)) return res.status(401).json({ ok: false, error: "service_jwt_required" });
     const appId = b2Str(req.body?.application_id);
@@ -1725,7 +1730,7 @@ async function consumeMarketingPreview(id: string, staffUserId: string, fingerpr
 }
 
 router.post(
-  "/staff/marketing-send",
+  "/staff/marketing-send", externalTool,
   safeHandler(async (req: Request, res: Response) => {
     if (!verifyMayaService(req)) return res.status(401).json({ ok: false, error: "service_jwt_required" });
     const silo = biStr(req.body?.silo) ?? "BF";

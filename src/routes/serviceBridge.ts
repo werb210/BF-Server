@@ -1,3 +1,4 @@
+import { isNotification } from "../pgi/mailPolicy.js";
 // BF_SERVER_SERVICE_BRIDGE_v1
 // The three operations bi-server needs from BF-Server, and nothing else.
 //
@@ -199,6 +200,9 @@ router.post("/tasks", async (req, res) => {
   if (!title) { res.status(400).json({ ok: false, error: "title_required" }); return; }
   const assignee = str(req.body?.assignee_user_id) || SERVICE_USER_ID;
   const silo = String((req as any).user?.silo ?? "BF");
+  if (silo === "BI" && str(req.body?.type).toUpperCase()==="CALL" && req.body?.requested_callback !== true) {
+    res.status(403).json({ok:false,error:"requested_callback_required"}); return;
+  }
   const type = ["CALL", "EMAIL", "SMS", "TODO"].includes(str(req.body?.type)) ? str(req.body?.type) : "TODO";
   const priority = ["NONE", "LOW", "MEDIUM", "HIGH"].includes(str(req.body?.priority)) ? str(req.body?.priority) : "NONE";
   try {
@@ -329,7 +333,7 @@ router.get("/mail/replies", safeHandler(async (req: any, res: any) => {
       return { from, at: m.receivedDateTime ?? null, subject: String(m.subject ?? "").slice(0, 300), snippet: replyBody(m.body?.content, 600),
         ...(info.autoReply ? { auto_reply: true, left: info.left, referrals: info.referrals, phone_only: info.phoneOnly ?? [] } : {}) };
     })
-    .filter((m) => m.from && m.from !== mailbox && m.at);
+    .filter((m) => m.from && !isNotification(m.from) && m.from !== mailbox && m.at);
   return res.json({ ok: true, connected: true, replies });
 }));
 

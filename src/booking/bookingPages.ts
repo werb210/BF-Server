@@ -219,6 +219,7 @@ export async function logBookingTimeline(db: Q, contactId: string | null, type: 
 
 // ------------------------------------------------------------------ manage (cancel / reschedule)
 export type ManagedBooking = {
+  pgi?: { rep: string | null; campaign: string | null; company: string | null; publish: boolean } | null;
   id: string; contact_id: string | null; staff_user_id: string | null; staff_email: string; kind: "phone" | "teams"; starts_at: string; duration_min: number;
   client_name: string; client_email: string | null; client_phone: string | null; status: string; join_url: string | null;
   graph_event_id: string | null; crm_meeting_id: string | null; meeting_type_id: string | null;
@@ -228,7 +229,7 @@ export type ManagedBooking = {
 export async function bookingByToken(db: Q, tokenHash: string): Promise<ManagedBooking | null> {
   const r = await db.query(
     `SELECT b.id::text AS id, b.contact_id::text AS contact_id, b.staff_user_id::text AS staff_user_id, b.staff_email, b.kind, b.starts_at, b.duration_min,
-            b.client_name, b.client_email, b.client_phone, b.status, b.join_url, b.graph_event_id,
+            b.client_name, b.client_email, b.client_phone, b.status, b.join_url, b.graph_event_id, b.pgi,
             b.crm_meeting_id::text AS crm_meeting_id, b.meeting_type_id::text AS meeting_type_id, b.sms_reminders,
             u.first_name AS staff_first_name, mt.name AS meeting_name
        FROM client_bookings b

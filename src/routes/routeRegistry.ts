@@ -78,6 +78,7 @@ import staffPushTokenRoutes from "./staffPushToken.js"; // BF_SERVER_v820_WATCH_
 import { callHoursRouter, missedSummaryRouter, nextFollowUpRouter } from "./staffDialer.js"; // BF_SERVER_v821_DIALER
 import supportRoutes from "./support.js";
 import tasksRoutes from "./tasks.js";
+import pgiRoutes from "./pgi.js";
 import serviceBridgeRoutes from "./serviceBridge.js"; // BF_SERVER_SERVICE_BRIDGE_v1
 import usersRoutes from "./users.js";
 import o365TokensRoutes from "./o365Tokens.js";
@@ -385,6 +386,7 @@ export const API_ROUTE_MOUNTS: ApiRouteMount[] = [
   { path: "/tasks", router: tasksRoutes },
   // BF_SERVER_SERVICE_BRIDGE_v1 - backend-to-backend only, guarded by the
   // service token inside the router. Not reachable with a staff JWT alone.
+  { path: "/pgi/v1", router: pgiRoutes },
   { path: "/service", router: serviceBridgeRoutes },
   { path: "/users/me", router: o365TokensRoutes },
   { path: "/users", router: usersRoutes },

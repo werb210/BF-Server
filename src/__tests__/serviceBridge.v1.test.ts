@@ -96,10 +96,18 @@ describe("the bridge stays narrow", () => {
     expect(queryMock).not.toHaveBeenCalled();
   });
 
+  it("denies automated BI call tasks after a click", async () => {
+    process.env.BACKEND_SERVICE_TOKEN = TOKEN;
+    const res = await request(app()).post("/api/service/tasks").set("x-backend-token", TOKEN).set("x-silo", "BI")
+      .send({ title: "Clicked", type: "CALL" });
+    expect(res.status).toBe(403);
+    expect(queryMock).not.toHaveBeenCalled();
+  });
+
   it("writes tasks with the real column names and status enum", async () => {
     process.env.BACKEND_SERVICE_TOKEN = TOKEN;
     const res = await request(app()).post("/api/service/tasks").set("x-backend-token", TOKEN).set("x-silo", "BI")
-      .send({ title: "Call back", notes: "re: quote", type: "CALL", priority: "HIGH" });
+      .send({ title: "Call back", requested_callback: true, notes: "re: quote", type: "CALL", priority: "HIGH" });
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({ ok: true, task_id: "t-1", silo: "BI", assignee_user_id: SERVICE_USER_ID });
     const [ins] = callsMatching(queryMock, /INSERT INTO tasks/);

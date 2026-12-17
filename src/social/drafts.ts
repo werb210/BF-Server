@@ -1,13 +1,14 @@
+import { restricted } from "../pgi/communications.js";
 // BF_SERVER_LINKEDIN_MORE_v1 (5) - Maya drafts social posts for staff to review, change and post.
 // Kinds: "funded" (a recently funded deal, never the client's name), "rates" (a news article, read from its link),
-// "pgi" (a personal guarantee insurance explainer), "custom" (from the person's own notes).
+// "custom" (from the person's own notes).
 // Brand rules: the BI silo is "Boreal Risk Management" - never "Boreal Insurance" or "insure"; no premium figures,
 // no promise that the policy pays a loan or prevents default; nothing is ever posted without a person choosing to.
 import { askAI } from "../modules/ai/openai.service.js";
 import { fetchLinkPreview } from "./linkPreview.js";
 
 type Q = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> };
-export const DRAFT_KINDS = ["funded", "rates", "pgi", "custom"] as const;
+export const DRAFT_KINDS = ["funded", "rates", "custom"] as const;
 export type DraftKind = (typeof DRAFT_KINDS)[number];
 
 export function brandOf(silo: string): { name: string; about: string; rules: string } {
@@ -38,6 +39,7 @@ async function fundedFacts(db: Q, silo: string): Promise<string> {
 
 /** Up to three drafts. Throws a 400-style error for bad input. */
 export async function draftPosts(db: Q, silo: string, input: { kind?: unknown; notes?: unknown; link?: unknown }, ai: typeof askAI = askAI): Promise<string[]> {
+  if (restricted(silo) || restricted(input.kind)) throw Object.assign(new Error("human_communication_required"),{status:403});
   const kind = (DRAFT_KINDS as readonly string[]).includes(String(input.kind)) ? String(input.kind) as DraftKind : null;
   if (!kind) throw Object.assign(new Error("Choose what the post is about."), { status: 400 });
   const notes = String(input.notes ?? "").trim().slice(0, 2000);
@@ -53,7 +55,6 @@ export async function draftPosts(db: Q, silo: string, input: { kind?: unknown; n
     }
     facts += "\nExplain briefly what this news means for business owners who need financing (or, for lenders, for their borrowers).";
   }
-  if (kind === "pgi") facts = "Explain personal guarantee insurance simply: business owners often must personally guarantee a business loan; this insurance can cover part of what they would owe under that guarantee, which helps hesitant owners say yes and lenders close more deals.";
   if (kind === "custom" && !notes) throw Object.assign(new Error("Write a few words about what the post should say."), { status: 400 });
   const prompt = [
     `Write 3 different LinkedIn posts for ${b.name}. ${b.about}`,
