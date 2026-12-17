@@ -62,3 +62,18 @@ describe("BF_SERVER_AUTO_REPLY_NAME_DASH_v1", () => {
   });
 });
 
+
+describe("BF_SERVER_AUTO_REPLY_PHONE_ONLY_v1", () => {
+  it("keeps a colleague named with only a phone number", () => {
+    const body = "Hi,\n\nThank you for your message.\n\nPlease note I am away from the office.\n\nThis inbox is being monitored and someone will respond to you shortly. For urgent requests, please contact Lina Roberge 514-286-4555.\n\nThanks,\n\nStephen Cohen";
+    const r = parseAutoReply("Automatic reply: Last note from me", body, "scohen@rcap.test");
+    expect(r.referrals).toEqual([]);
+    expect(r.phoneOnly).toEqual([{ name: "Lina Roberge", phone: "514-286-4555" }]);
+  });
+  it("does not repeat a colleague who also has an email, or a help-desk line", () => {
+    const body = "I am out of the office today. If you require immediate assistance, please contact dealer support, lending or funding at 1-855-463-3577 or support@gm.test. You can also reach out to Stewart Dionne at 416-272-0309 or stewart.dionne@gm.test.";
+    const r = parseAutoReply("Automatic reply: Last note from me", body, "angela@gm.test");
+    expect(r.referrals.map((x) => x.name)).toContain("Stewart Dionne");
+    expect(r.phoneOnly ?? []).toEqual([]);
+  });
+});
