@@ -1,3 +1,5 @@
+import { conversionTotals, targetCampaign } from "../pgi/ads.js";
+import { principalFromRequest } from "../auth/principal.js";
 // BF_SERVER_LINKEDIN_ADS_CONNECT_v1 - /api/linkedin-ads: connect LinkedIn Ads, Lead Sync, Matched Audiences.
 //   GET   /callback          PUBLIC - LinkedIn sends the browser back here after sign-in
 //   GET   /status            connection, ad account, scopes, last lead sync, audiences, conversions set up?
@@ -29,7 +31,7 @@ import { VendorKeyError } from "../integrations/vendorKeys.js";
 import { adsAccountId, adsAppConfigured, adsConnected, adsConnectUrl, adsRedirectUri, adsScopes, disconnectAds, finishAdsConnect, portalBase, refreshOrganizations } from "../services/linkedin/adsAuth.js";
 import { createLinkedInEvent } from "../services/linkedin/events.js"; // BF_SERVER_LINKEDIN_EVENTS_v1
 import { pageComments, pageStats, replyToComment } from "../services/linkedin/pages.js"; // BF_SERVER_LINKEDIN_MORE_v1
-import { COMPANY_AUDIENCE_KIND, pushCompanyAudience } from "../services/linkedin/companyAudience.js"; // BF_SERVER_LINKEDIN_COMPANY_AUDIENCE_v1
+import { companyAudienceKind, pushCompanyAudience } from "../services/linkedin/companyAudience.js"; // BF_SERVER_LINKEDIN_COMPANY_AUDIENCE_v1
 import { syncLinkedInLeads } from "../services/linkedin/leadSync.js";
 import { listLinkedInAudiences, pushLinkedInAudience } from "../services/linkedin/audiences.js";
 import { linkedInConversionsConfigured } from "../services/linkedInAdsConversions.js";
@@ -72,9 +74,21 @@ router.use(requireCapability([CAPABILITIES.MARKETING_VIEW]));
 const canManage = (req: any, res: any, next: any) => (["Admin", "Marketing"].includes(String(req.user?.role)) ? next() : res.status(403).json({ ok: false, error: "forbidden", message: "Only Admin and Marketing can do this." }));
 const adminOnly = (req: any, res: any, next: any) => (String(req.user?.role) === "Admin" ? next() : res.status(403).json({ ok: false, error: "forbidden", message: "Only an Admin can do this." }));
 
+const biStaff = (req:any,res:any,next:any) => resolveSiloFromRequest(req)==="BI" && principalFromRequest(req)?.kind==="staff"
+  ? next() : res.sendStatus(403);
+
+router.get("/pgi/conversions",biStaff,safeHandler(async (_req,res)=>{
+  const totals = await conversionTotals(pool);
+  if (!totals) return res.sendStatus(403);
+  res.json(totals);
+}));
+router.post("/pgi/target/:id",biStaff,canManage,safeHandler(async (req,res)=>{
+  res.sendStatus(await targetCampaign(pool,String(req.params.id)) ? 204 : 403);
+}));
+
 router.get("/status", safeHandler(async (req: any, res: any) => {
   const conn = (await pool.query(`SELECT connected_at, scopes, refresh_expires_at, accounts, organizations, last_lead_sync_at, last_lead_sync_error FROM linkedin_ads_connection WHERE id = 1`)).rows[0] ?? null;
-  const counts = (await pool.query(`SELECT count(*)::int AS total, count(*) FILTER (WHERE submitted_at > now() - interval '30 days')::int AS last30 FROM linkedin_leads`)).rows[0] ?? { total: 0, last30: 0 };
+  const counts = (await pool.query(`SELECT count(*)::int AS total, count(*) FILTER (WHERE submitted_at > now() - interval '30 days')::int AS last30 FROM linkedin_leads WHERE silo=$1`,[resolveSiloFromRequest(req)])).rows[0] ?? { total: 0, last30: 0 };
   res.setHeader("Cache-Control", "no-store");
   res.json({
     ok: true,
@@ -115,13 +129,13 @@ router.post("/organizations/refresh", canManage, safeHandler(async (_req: any, r
   res.json({ ok: true, organizations: await refreshOrganizations(pool as any) });
 }));
 
-router.get("/events", safeHandler(async (_req: any, res: any) => {
+router.get("/events", safeHandler(async (req: any, res: any) => {
   const r = await pool.query(
     `SELECT e.event_id, e.organization_id, e.silo, e.bi_event_id, e.name, e.url, e.starts_at, e.posted, e.created_at,
             e.ends_at, e.reminders_on, e.followup_text, -- BF_SERVER_LINKEDIN_MORE_v1
-            (SELECT count(*)::int FROM linkedin_leads l WHERE l.event_id = e.event_id) AS registrations,
+            (SELECT count(*)::int FROM linkedin_leads l WHERE l.event_id = e.event_id AND l.silo=e.silo) AS registrations,
             (SELECT coalesce(json_object_agg(k.kind, k.n), '{}'::json) FROM (SELECT kind, count(*)::int AS n FROM linkedin_event_mail m WHERE m.event_id = e.event_id AND m.ok GROUP BY kind) k) AS emails_sent
-       FROM linkedin_events e ORDER BY e.created_at DESC LIMIT 100`,
+       FROM linkedin_events e WHERE e.silo=$1 ORDER BY e.created_at DESC LIMIT 100`,[resolveSiloFromRequest(req)],
   );
   res.json({ ok: true, events: r.rows });
 }));
@@ -144,6 +158,7 @@ router.post("/events", canManage, safeHandler(async (req: any, res: any) => {
   if (format === "in_person" && !String(b.address?.city ?? "").trim()) problems.push("Give the city.");
   if (problems.length) return res.status(400).json({ ok: false, error: "validation_error", message: problems.join(" ") });
   const silo = ["BF", "BI", "SLF"].includes(String(b.silo)) ? String(b.silo) : resolveSiloFromRequest(req);
+  if (silo!==resolveSiloFromRequest(req) || (b.bi_event_id && silo!=="BI")) return res.sendStatus(403);
   const UUIDV = /^[0-9a-f-]{36}$/i;
   try {
     const out = await createLinkedInEvent(pool as any, {
@@ -163,9 +178,9 @@ router.get("/leads", safeHandler(async (req: any, res: any) => {
   const r = await pool.query(
     `SELECT l.id, l.form_id, l.form_name, l.lead_type, l.event_id, l.submitted_at, l.silo, l.name, l.email, l.phone, l.company, l.job_title, l.answers,
             l.contact_id, l.task_id, l.note, c.name AS contact_name
-       FROM linkedin_leads l LEFT JOIN contacts c ON c.id = l.contact_id
+       FROM linkedin_leads l LEFT JOIN contacts c ON c.id = l.contact_id AND c.silo=l.silo WHERE l.silo=$2
       ORDER BY l.submitted_at DESC LIMIT $1`,
-    [limit],
+    [limit,resolveSiloFromRequest(req)],
   );
   res.json({ ok: true, leads: r.rows });
 }));
@@ -176,12 +191,12 @@ router.post("/leads/sync", canManage, safeHandler(async (_req: any, res: any) =>
   res.json({ ok: !result.error, result, ...(result.error ? { message: `LinkedIn said: ${result.error}` } : {}) });
 }));
 
-router.get("/forms", safeHandler(async (_req: any, res: any) => {
+router.get("/forms", safeHandler(async (req: any, res: any) => {
   const r = await pool.query(
-    `SELECT f.form_id, f.name, f.silo, f.updated_at, (SELECT count(*)::int FROM linkedin_leads l WHERE l.form_id = f.form_id) AS leads,
+    `SELECT f.form_id, f.name, f.silo, f.updated_at, (SELECT count(*)::int FROM linkedin_leads l WHERE l.form_id = f.form_id AND l.silo=f.silo) AS leads,
             f.auto_email_on, f.auto_email_subject, f.auto_email_body, f.sms_on, f.sms_consent_on_form, f.sms_body,
             f.flow_id::text AS flow_id, coalesce(f.owner_user_ids::text[], '{}') AS owner_user_ids -- BF_SERVER_LINKEDIN_MORE_v1
-       FROM linkedin_lead_forms f ORDER BY f.updated_at DESC`,
+       FROM linkedin_lead_forms f WHERE f.silo=$1 ORDER BY f.updated_at DESC`,[resolveSiloFromRequest(req)],
   );
   res.json({ ok: true, forms: r.rows });
 }));
@@ -194,6 +209,7 @@ router.patch("/forms/:id", canManage, safeHandler(async (req: any, res: any) => 
   const put = (col: string, v: unknown) => { vals.push(v); sets.push(`${col} = $${vals.length}`); };
   if ("silo" in b) {
     if (!["BF", "BI", "SLF"].includes(String(b.silo))) return res.status(400).json({ ok: false, error: "validation_error", message: "Choose BF, BI or SLF." });
+    if (b.silo!==resolveSiloFromRequest(req) && req.user?.role!=="Admin") return res.sendStatus(403);
     put("silo", String(b.silo));
   }
   for (const k of ["auto_email_on", "sms_on", "sms_consent_on_form"]) if (typeof b[k] === "boolean") put(k, b[k]);
@@ -210,7 +226,8 @@ router.patch("/forms/:id", canManage, safeHandler(async (req: any, res: any) => 
     vals.push(ids); sets.push(`owner_user_ids = $${vals.length}::uuid[]`);
   }
   if (!sets.length) return res.status(400).json({ ok: false, error: "validation_error", message: "Nothing to change." });
-  const r = await pool.query(`UPDATE linkedin_lead_forms SET ${sets.join(", ")}, updated_at = now() WHERE form_id = $1 RETURNING form_id`, vals);
+  vals.push(resolveSiloFromRequest(req));
+  const r = await pool.query(`UPDATE linkedin_lead_forms SET ${sets.join(", ")}, updated_at = now() WHERE form_id = $1 AND silo=$${vals.length} RETURNING form_id`, vals);
   if (!r.rows.length) return res.status(404).json({ ok: false, error: "not_found" });
   res.json({ ok: true });
 }));
@@ -219,6 +236,7 @@ router.post("/audiences/push", canManage, safeHandler(async (req: any, res: any)
   const b = req.body ?? {};
   const kind = b.type === "exclusion" ? "exclusion" : "seed";
   const filters = { productCategory: b.productCategory || undefined, minAmount: typeof b.minAmount === "number" ? b.minAmount : undefined, maxAmount: typeof b.maxAmount === "number" ? b.maxAmount : undefined };
+  if (resolveSiloFromRequest(req)==="BI" && principalFromRequest(req)?.kind!=="staff") return res.sendStatus(403);
   const result = await pushLinkedInAudience({ db: pool as any }, resolveSiloFromRequest(req), kind, filters);
   if (!result.configured) return res.status(409).json({ ok: false, error: "not_configured", message: "Connect LinkedIn Ads and set the ad account number first." });
   res.json({ ok: !result.error, result, ...(result.error ? { message: `LinkedIn said: ${result.error}` } : {}) });
@@ -243,19 +261,19 @@ router.patch("/events/:id", canManage, safeHandler(async (req: any, res: any) =>
   const r = await pool.query(
     `UPDATE linkedin_events SET reminders_on = COALESCE($2, reminders_on),
             followup_text = CASE WHEN $3::boolean THEN $4 ELSE followup_text END
-      WHERE event_id = $1 RETURNING event_id, reminders_on, followup_text`,
-    [id, typeof b.reminders_on === "boolean" ? b.reminders_on : null, "followup_text" in b, typeof b.followup_text === "string" ? b.followup_text.trim().slice(0, 3000) || null : null],
+      WHERE event_id = $1 AND silo=$5 RETURNING event_id, reminders_on, followup_text`,
+    [id, typeof b.reminders_on === "boolean" ? b.reminders_on : null, "followup_text" in b, typeof b.followup_text === "string" ? b.followup_text.trim().slice(0, 3000) || null : null,resolveSiloFromRequest(req)],
   );
   if (!r.rowCount) return res.status(404).json({ ok: false, error: "not_found" });
   res.json({ ok: true, data: r.rows[0] });
 }));
 
 // BF_SERVER_LINKEDIN_COMPANY_AUDIENCE_v1
-router.get("/audiences/companies", safeHandler(async (_req: any, res: any) => {
-  const r = await pool.query(`SELECT segment_id, name, last_pushed_at, last_count, last_error FROM linkedin_audiences WHERE silo = 'BI' AND kind = $1`, [COMPANY_AUDIENCE_KIND]);
+router.get("/audiences/companies", biStaff, safeHandler(async (_req: any, res: any) => {
+  const r = await pool.query(`SELECT segment_id, name, last_pushed_at, last_count, last_error FROM linkedin_audiences WHERE silo = 'BI' AND kind = $1`, [companyAudienceKind()]);
   res.json({ ok: true, data: r.rows[0] ?? null });
 }));
-router.post("/audiences/companies", canManage, safeHandler(async (_req: any, res: any) => {
+router.post("/audiences/companies", biStaff, canManage, safeHandler(async (_req: any, res: any) => {
   const result = await pushCompanyAudience(pool as any);
   if (!result.configured) return res.status(409).json({ ok: false, error: "not_configured", message: "Connect LinkedIn Ads and set the ad account number first." });
   res.json({ ok: !result.error, result, ...(result.error ? { message: `LinkedIn said: ${result.error}` } : {}) });

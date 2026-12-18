@@ -10,6 +10,7 @@ async function tickUnclaimed(): Promise<void> {
   try {
     await renewDueSubscriptions(pool);
     await ensureSubscriptionsForConnectedUsers(pool);
+    if (process.env.PGI_MAIL_ENABLED === "true") await (await import("../pgi/mail.js")).syncNotices(pool);
   } catch (err) {
     // best-effort; BF_SERVER_v789_WORKER_CLAIM - logged instead of a bare catch
     console.warn("[graph-subscriptions] tick failed", { message: (err as Error)?.message ?? String(err) });

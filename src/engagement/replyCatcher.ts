@@ -1,3 +1,4 @@
+import { isNotification } from "../pgi/mailPolicy.js";
 // BF_SERVER_ENGAGEMENT_v1 - the reply catcher. Every five minutes it reads the inbox of every staff member who connected
 // Microsoft 365 and every shared mailbox the portal shows (info@, sales@ ...), and files each new message from outside
 // against the marketing outreach it answers: Keystone here, PGI on BI-Server. A reply that lands in the "wrong"
@@ -79,6 +80,7 @@ export async function catchReplies(pool: Pool, now = new Date()): Promise<{ mess
     for (const m of msgs) {
       const from = String(m.from?.emailAddress?.address ?? "").trim().toLowerCase();
       const key = String(m.internetMessageId || m.id || "");
+      if (isNotification(from)) continue; // notification metadata has its own consent gate
       if (!key || !isOutsideSender(from) || !m.receivedDateTime) continue;
       const fresh = await pool.query(`INSERT INTO crm_reply_catch_seen (message_id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING 1`, [key.slice(0, 500)]);
       if (!fresh.rowCount) continue;

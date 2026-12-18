@@ -1,3 +1,4 @@
+import { consumePgiBooking, type CalendarBooking } from "../pgi/bookings.js";
 // BF_SERVER_BOOKINGS_TO_CRM_v1
 // Microsoft Bookings appointments landed in the Outlook calendar, the portal rendered
 // them, and NOTHING else happened. A prospect who booked a call and handed over their
@@ -17,7 +18,7 @@ const POLL_MS = 10 * 60 * 1000;
 const LOOKBACK_DAYS = 30;
 const LOOKAHEAD_DAYS = 60;
 
-type GraphEvent = {
+type GraphEvent = CalendarBooking & {
   id: string;
   subject?: string;
   start?: { dateTime?: string };
@@ -50,15 +51,20 @@ async function fetchBookings(upn: string): Promise<GraphEvent[]> {
   const path =
     `/users/${encodeURIComponent(upn)}/calendarView` +
     `?startDateTime=${from}&endDateTime=${to}` +
-    `&$select=id,subject,start,end,body,organizer&$top=200`;
+    `&$select=id,iCalUId,isCancelled,lastModifiedDateTime,subject,start,end,body,organizer&$top=200`;
 
-  const resp = await graphAppFetch(path);
-  if (!resp.ok) {
-    console.error("[bookings] calendarView failed", { upn, status: resp.status });
-    return [];
+  const events: GraphEvent[] = [];
+  let next = path;
+  while (next) {
+    const resp = await graphAppFetch(next);
+    if (!resp.ok) { console.warn("[bookings] calendarView failed", { status:resp.status }); break; }
+    const json = await resp.json() as { value?:GraphEvent[]; "@odata.nextLink"?:string };
+    events.push(...(json.value ?? []).filter(e => e.isCancelled || isBookingBody(e.body?.content)));
+    const link = json["@odata.nextLink"];
+    const root = "https://graph.microsoft.com/v1.0";
+    next = link?.startsWith(root+"/users/") ? link.slice(root.length) : "";
   }
-  const json = (await resp.json()) as { value?: GraphEvent[] };
-  return (json.value ?? []).filter((e) => isBookingBody(e.body?.content));
+  return events;
 }
 
 async function ingest(pool: Pool, upn: string, ev: GraphEvent): Promise<void> {
@@ -85,7 +91,7 @@ async function ingest(pool: Pool, upn: string, ev: GraphEvent): Promise<void> {
   );
   if (claim.rowCount === 0) return;
   // BF_SERVER_ENGAGEMENT_v1 - a booking by someone from the PGI or Keystone outreach moves them to Booked.
-  if (email) void import("../engagement/notify.js").then((m) => m.noteBooking(pool, email, ev.start?.dateTime ?? null, "microsoft_bookings"))
+  if (email) void import("../engagement/notify.js").then((m) => m.noteBooking(pool, email, ev.start?.dateTime ?? null, "microsoft_bookings", "BF"))
     .catch((err) => console.warn("[engagement] booking note failed", { message: (err as Error)?.message }));
 
   const bookingId = claim.rows[0]!.id;
@@ -188,7 +194,10 @@ export function startBookingsWorker(pool: Pool): { stop: () => void } {
       for (const upn of upns) {
         const events = await fetchBookings(upn);
         for (const ev of events) {
-          await ingest(pool, upn, ev);
+          try {
+            if (await consumePgiBooking(pool,upn,ev) || ev.isCancelled) continue;
+            await ingest(pool, upn, ev);
+          } catch { console.warn("[bookings] event processing failed"); }
         }
       }
     } catch (err) {

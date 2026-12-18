@@ -1,4 +1,4 @@
-import archiver from "archiver";
+import { ZipArchive } from "archiver";
 import { Buffer } from "node:buffer";
 
 export type DocumentInPackage = {
@@ -81,7 +81,7 @@ function safeName(s: string): string {
 }
 
 export async function buildApplicationPackage(input: BuildPackageInput): Promise<BuildPackageOutput> {
-  const archive = archiver("zip", { zlib: { level: 9 } });
+  const archive = new ZipArchive({ zlib: { level: 9 } });
   const chunks: Buffer[] = [];
 
   archive.on("data", (chunk) => {

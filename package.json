@@ -22,7 +22,7 @@
     "@azure/communication-identity": "^2.0.0",
     "@azure/storage-blob": "^12.31.0",
     "@simplewebauthn/server": "^13.3.1",
-    "archiver": "^7.0.1",
+    "archiver": "^8.0.0",
     "cookie-parser": "^1.4.6",
     "cors": "^2.8.5",
     "execa": "^9.6.1",
@@ -51,7 +51,7 @@
   },
   "devDependencies": {
     "@rolldown/binding-linux-x64-gnu": "^1.0.0-rc.15",
-    "@types/archiver": "^6.0.2",
+    "@types/archiver": "^8.0.0",
     "@types/cookie-parser": "^1.4.10",
     "@types/cors": "^2.8.19",
     "@types/express": "^4.17.21",
@@ -76,7 +76,10 @@
   "type": "module",
   "overrides": {
     "qs": "^6.16.0",
-    "proxy-addr": "^2.0.8"
+    "proxy-addr": "^2.0.8",
+    "readdir-glob": {
+      "minimatch": "^11.0.15"
+    }
   },
   "x-v859": "BF_SERVER_v859_DEP_SECURITY"
 }

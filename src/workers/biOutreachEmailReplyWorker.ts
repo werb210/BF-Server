@@ -1,3 +1,4 @@
+import { isNotification } from "../pgi/mailPolicy.js";
 // BF_SERVER_BLOCK_v744_OUTREACH_AUTOADVANCE_COMPLETE
 // Polls the shared submissions@ inbox via Graph and advances a BI outreach lead
 // New/Contacted -> Engaged when an inbound message's sender matches a BI
@@ -42,7 +43,7 @@ export function startBiOutreachEmailReplyWorker(pool: Pool): { stop: () => void 
           const j = await r.json();
           for (const m of (j.value ?? [])) {
             const email: string | undefined = m?.from?.emailAddress?.address;
-            if (email) await bumpBiOutreachToEngagedByEmail(email);
+            if (email && !isNotification(email)) await bumpBiOutreachToEngagedByEmail(email);
           }
           return; // one successful read of the shared inbox is enough this cycle
         } catch (err) {

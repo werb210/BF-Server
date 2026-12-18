@@ -1,3 +1,4 @@
+import { denyPgiAi } from "../pgi/communications.js";
 import { Router } from "express";
 import { randomUUID } from "node:crypto";
 import { pool, runQuery } from "../db.js";
@@ -12,7 +13,7 @@ const router = Router();
 // such as /api/ai/maya are untouched).
 router.use("/ai", auth);
 
-router.post("/ai/start", safeHandler(async (req: any, res: any, next: any) => {
+router.post("/ai/start", denyPgiAi, safeHandler(async (req: any, res: any, next: any) => {
   const id = randomUUID();
 
   await runQuery(
@@ -24,12 +25,15 @@ router.post("/ai/start", safeHandler(async (req: any, res: any, next: any) => {
   res["json"]({ sessionId: id });
 }));
 
-router.post("/ai/message", safeHandler(async (req: any, res: any, next: any) => {
+router.post("/ai/message", denyPgiAi, safeHandler(async (req: any, res: any, next: any) => {
   const { sessionId, message } = req.body as {
     sessionId: string;
     message: string;
   };
 
+  const blocked = await pool.query(`SELECT 1 FROM chat_sessions s LEFT JOIN contacts c ON c.id=s.crm_contact_id
+    WHERE s.id::text=$1 AND (c.silo='BI' OR upper(s.source) IN ('BI','BRM','PGI'))`,[sessionId]);
+  if (blocked.rows.length) return res.status(403).json({error:"human_communication_required"});
   await runQuery(
     // BF_SERVER_v784_CHAT_SCHEMA - live chat_messages has both message and
     // content NOT NULL; fill both.

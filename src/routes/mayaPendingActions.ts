@@ -1,3 +1,4 @@
+import { restricted, restrictedTarget } from "../pgi/communications.js";
 // BF_SERVER_v784_MAYA_SMS_CONFIRM
 // Maya proposes outbound SMS (POST /api/maya/staff/send-sms) but never sends it.
 // The proposal waits in maya_pending_actions until the staff member it belongs
@@ -89,6 +90,10 @@ router.post(
       return res.status(400).json({ ok: false, status: "failed", error: "unsupported_kind" });
     }
 
+    if (restricted(row.payload?.silo) || await restrictedTarget(row.payload ?? {})) {
+      await pool.query("UPDATE maya_pending_actions SET status='failed' WHERE id=$1",[id]);
+      return res.status(403).json({error:"human_communication_required"});
+    }
     const to = String(row.payload?.to ?? "");
     const body = String(row.payload?.body ?? "");
     try {

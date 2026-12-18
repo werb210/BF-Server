@@ -1,3 +1,4 @@
+import { denyPgiAi } from "../pgi/communications.js";
 // BF_SERVER_AUTOMATION_ENGINE_v1 - CRUD for automation rules.
 // BF_SERVER_BLOCK_v616 - steps, catalog, enrollments, step log, manual enroll / test run.
 import express from "express";
@@ -112,7 +113,7 @@ router.post("/from-library", writers, safeHandler(async (req: any, res: any) => 
 
 // BF_SERVER_v786_WORKFLOW_GRAPH - describe a workflow in words; OpenAI drafts the graph, which is
 // validated strictly before it is returned. Nothing is saved.
-router.post("/draft-from-text", writers, safeHandler(async (req: any, res: any) => {
+router.post("/draft-from-text", writers, denyPgiAi, safeHandler(async (req: any, res: any) => {
   const prompt = String(req.body?.prompt ?? "").trim().slice(0, 4000);
   const silo = siloFor(req);
   if (!prompt) return res.status(400).json({ error: { code: "prompt_required" } });
