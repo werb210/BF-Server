@@ -104,6 +104,23 @@ describe("the bridge stays narrow", () => {
     expect(queryMock).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])("rejects BI click prompts sent as TODOs even with callback flag %s", async (requested_callback) => {
+    process.env.BACKEND_SERVICE_TOKEN = TOKEN;
+    const res = await request(app()).post("/api/service/tasks").set("x-backend-token", TOKEN).set("x-silo", "BI")
+      .send({ title: "Call Taylor - clicked the PGI email", type: "TODO", requested_callback,
+        notes: 'They clicked a link in the "PGI" emails and have been sent the booking link.' });
+    expect(res.status).toBe(403);
+    expect(queryMock).not.toHaveBeenCalled();
+  });
+
+  it.each(["sms", "mail"])("rejects Maya on the BI %s bridge", async (channel) => {
+    process.env.BACKEND_SERVICE_TOKEN = TOKEN;
+    const res = await request(app()).post("/api/service/" + channel).set("x-backend-token", TOKEN).set("x-silo", "BI")
+      .send({ source: "maya" });
+    expect(res.status).toBe(403);
+    expect(queryMock).not.toHaveBeenCalled();
+  });
+
   it("writes tasks with the real column names and status enum", async () => {
     process.env.BACKEND_SERVICE_TOKEN = TOKEN;
     const res = await request(app()).post("/api/service/tasks").set("x-backend-token", TOKEN).set("x-silo", "BI")
