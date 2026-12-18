@@ -1,5 +1,3 @@
-import { configuredIds, permitted } from "../../pgi/ads.js";
-import { enabled, enqueue } from "../../pgi/events.js";
 // BF_SERVER_LINKEDIN_LEAD_SYNC_v1 - LinkedIn lead-form leads into the CRM (Lead Sync API).
 //
 // Every 15 minutes (workers/linkedInWorker.ts) and on "Sync now", the leads submitted on the ad account's lead forms
@@ -232,21 +230,16 @@ export async function syncLinkedInLeads(deps: LeadSyncDeps): Promise<LeadSyncRes
   const lastAt = last.rows[0]?.at ? new Date(last.rows[0].at).getTime() : 0;
   // Overlap an hour so a lead LinkedIn files a little late is not missed; known ids are skipped.
   const start = lastAt ? lastAt - 3_600_000 : now.getTime() - 30 * 86_400_000;
-  // A separate overlap keeps PGI replay independent of the BF watermark.
-  const replayForms = enabled() && configuredIds("PGI_FORM_IDS").length > 0 && await permitted(db,"r_marketing_leadgen_automation");
   for (const src of sources) {
     try {
-      const from = replayForms && src.leadType==="SPONSORED" ? Math.min(start, now.getTime()-48*3_600_000) : start;
       for (let page = 0; page < MAX_PAGES; page++) {
         const path = `/leadFormResponses?q=owner&owner=${src.owner}&leadType=(leadType:${src.leadType})&limitedToTestLeads=false`
-          + `&submittedAtTimeRange=(start:${from},end:${now.getTime()})&start=${page * PAGE}&count=${PAGE}`;
+          + `&submittedAtTimeRange=(start:${start},end:${now.getTime()})&start=${page * PAGE}&count=${PAGE}`;
         const { body } = await liRest(path, {}, http);
         const elements: any[] = Array.isArray(body?.elements) ? body.elements : [];
         result.fetched += elements.length;
         for (const el of elements) {
           try {
-            if (Number(el?.submittedAt)<start && from<start &&
-                !configuredIds("PGI_FORM_IDS").includes(parseFormUrn(el?.versionedLeadGenFormUrn)?.formId ?? "")) continue;
             if (await handleLead(deps, http, now, el, result, src.leadType)) result.added++;
           } catch (err) {
             result.failed++;
@@ -283,10 +276,6 @@ async function handleLead(deps: LeadSyncDeps, http: Http, now: Date, el: any, re
   const done = await db.query(`SELECT contact_id FROM linkedin_leads WHERE id = $1`, [id]);
   if (done.rows[0]?.contact_id) { result.skipped++; return false; }
   const urn = parseFormUrn(el?.versionedLeadGenFormUrn);
-  const reserved = urn && configuredIds("PGI_FORM_IDS").includes(urn.formId);
-  if (reserved && (leadType!=="SPONSORED" || !enabled() || !await permitted(db,"r_marketing_leadgen_automation"))) {
-    result.skipped++; return false;
-  }
   const form = urn ? await formFor(db, http, urn.formId, urn.version) : { name: "LinkedIn lead form", silo: "BF", questions: [] };
   // BF_SERVER_LINKEDIN_EVENTS_v1 - a registration for an event created from the portal takes that event's silo.
   const eventId = leadType === "EVENT" ? eventIdOf(el) : null;
@@ -297,19 +286,6 @@ async function handleLead(deps: LeadSyncDeps, http: Http, now: Date, el: any, re
   }
   const { fields, answers } = parseAnswers(el, form.questions);
   const name = [fields.first_name, fields.last_name].filter(Boolean).join(" ").trim();
-  if (reserved) {
-    // Never fall through to the BF lead default, rotation, tasks or form auto-responses.
-    if (form.silo!=="BI" || !Number(el.submittedAt)) { result.skipped++; return false; }
-    const owner = el.owner?.sponsoredAccount ?? el.owner;
-    if (owner && owner!==accountUrn(adsAccountId())) { result.skipped++; return false; }
-    const email = fields.email?.trim().toLowerCase() || null;
-    const campaign = /urn:li:sponsoredCampaign:(\d+)/.exec(JSON.stringify(el.associatedEntity ?? el.campaign ?? ""))?.[1] ?? null;
-    const added = await enqueue(db,{source:"linkedin_form",account:accountUrn(adsAccountId()),id,revision:"1",
-      at:new Date(Number(el.submittedAt)),kind:"lead",review:!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email),
-      evidence:{form:urn.formId,campaign,email,name:name||null,company:fields.company??null}});
-    if (!added) result.skipped++;
-    return added;
-  }
   const submittedAt = Number(el?.submittedAt) > 0 ? new Date(Number(el.submittedAt)) : now;
   await db.query(
     `INSERT INTO linkedin_leads (id, form_id, form_name, submitted_at, silo, name, email, phone, company, job_title, answers, lead_type, event_id)

@@ -1,4 +1,3 @@
-import { isNotification } from "../../pgi/mailPolicy.js";
 // BF_SERVER_GRAPH_WEBHOOKS_v1 - Microsoft Graph change-notification subscriptions for
 // staff mailboxes so new mail fires an instant in-app + push notification. The inbox
 // list still polls; this adds real-time alerts on top. Best-effort throughout.
@@ -145,10 +144,6 @@ export async function handleGraphNotifications(pool: Pool, values: GraphNotifica
         continue;
       }
       // BF_SERVER_EMAIL_CONTACTS_v1 - a contact who emails in fills blank fields from their signature. Background.
-      if (sub.resource === RESOURCE && n.resourceData?.id && process.env.PGI_MAIL_ENABLED === "true") {
-        void import("../../pgi/mail.js").then(m => m.syncNotices(pool,sub.user_id))
-          .catch(() => console.warn("[pgi] mail sync unavailable"));
-      }
       void enrichFromInboundMessage(pool, sub.user_id, sub.resource, n.resourceData?.id ?? null);
       // BF_SERVER_SHARED_MAILBOX_NOTIFY_v81
       // The shared mailboxes (submissions@, accounting@, info@) have their Graph
@@ -203,7 +198,7 @@ export async function enrichFromInboundMessage(pool: Pool, userId: string, resou
     const text = await r.text();
     const msg = text ? JSON.parse(text) : null;
     const address = String(msg?.from?.emailAddress?.address ?? "");
-    if (!address || isNotification(address)) return;
+    if (!address) return;
     const { enrichFromSignature } = await import("../crm/emailContacts.js");
     const { neverLogMatcher } = await import("../../neverLog/neverLog.js");
     const never = await neverLogMatcher(pool as any);

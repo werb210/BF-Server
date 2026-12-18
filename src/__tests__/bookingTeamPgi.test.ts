@@ -70,22 +70,20 @@ describe("the PGI booking team", () => {
       ? new Response(JSON.stringify({ value: [{ scheduleId: "todd.w@boreal.financial", scheduleItems: [{ status: "busy", start: { dateTime: "2026-11-16T15:00:00" }, end: { dateTime: "2026-11-16T16:00:00" } }] }] }), { status: 200 })
       : new Response(JSON.stringify({ id: "ev1" }), { status: 201 }));
     const out = await createBooking({ kind: "phone", startsAt: new Date("2026-11-16T15:00:00Z"), staffId: null, name: "Pat Example", email: "pat@example.com", phone: "2125550142", notes: null, now: NOW,
-      meetingType: pgi.types.phone, hours: HOURS, teamEmails: pgi.emails, teamLabel: pgi.label, pgi:{rep:"ab12cd",campaign:"demo",company:"Example",publish:true}, extraTags: ["pgi_booking", "rep:ab12cd"] });
+      meetingType: pgi.types.phone, hours: HOURS, teamEmails: pgi.emails, teamLabel: pgi.label, extraTags: ["pgi_booking", "rep:ab12cd"] });
     expect(out.ok && out.booking.staffFirstName).toBe("Andrew");
     expect(out.ok && out.booking.durationMin).toBe(15);
     const event = graph.fetch.mock.calls.find((c) => String(c[0]).endsWith("/events"))!;
     expect(String(event[0])).toContain(encodeURIComponent("andrew.p@boreal.financial"));
     expect(JSON.parse(String(event[1].body)).subject).toBe("Phone call with Pat Example - Personal Guarantee Insurance");
-    expect(q.mock.calls.some(c=>/INTO (contacts|crm_meetings)|UPDATE contacts/.test(String(c[0])))).toBe(false);
-    const reservation = q.mock.calls.find(c=>/INSERT INTO client_bookings/.test(String(c[0])))!;
-    expect(JSON.parse(reservation[1].at(-1))).toMatchObject({rep:"ab12cd",company:"Example",campaign:"demo"});
-    expect(JSON.parse(String(event[1].body)).transactionId).toBe(reservation[1][0]);
+    const contact = q.mock.calls.find((c) => /INSERT INTO contacts/.test(String(c[0])))!;
+    expect(contact[1][5]).toEqual(["booked_call", "pgi_booking", "rep:ab12cd"]);
   });
 
   it("whoever was booked longer ago goes next", async () => {
     q.mockImplementation(answerBySql([[/FROM users/, { rows: [andrew, sam, todd] }], NEW_CONTACT, [/max\(created_at\) AS last_at/, { rows: [{ staff_user_id: "a", last_at: "2026-11-10T00:00:00Z" }, { staff_user_id: "t", last_at: "2026-11-01T00:00:00Z" }] }]]));
     const out = await createBooking({ kind: "teams", startsAt: new Date("2026-11-16T16:00:00Z"), staffId: null, name: "Pat Example", email: "pat@example.com", phone: null, notes: null, now: NOW,
-      meetingType: pgi.types.teams, hours: HOURS, teamEmails: pgi.emails, teamLabel: pgi.label, pgi:{rep:null,campaign:null,company:null,publish:true} });
+      meetingType: pgi.types.teams, hours: HOURS, teamEmails: pgi.emails, teamLabel: pgi.label });
     expect(out.ok && out.booking.staffFirstName).toBe("Todd");
   });
 

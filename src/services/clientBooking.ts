@@ -167,11 +167,8 @@ export function isStoreReviewBooking(email: string, phone: string | null): boole
 // If Graph fails the CRM records stay, marked failed, and the caller answers 503.
 export async function createBooking(input: { kind: BookingKind; startsAt: Date; staffId: string | null; name: string; email: string; phone: string | null; notes: string | null; now?: Date;
   /** BF_SERVER_v869_BOOKING_PAGES */ meetingType?: MeetingType; hours?: BookingHours; smsReminders?: boolean;
-  /** BF_SERVER_BOOKING_TEAMS_v1 */ teamEmails?: string[] | null; teamLabel?: string; extraTags?: string[]; pgi?: { rep: string | null; campaign: string | null; company: string | null; previous?: string; publish: boolean } }): Promise<BookingResult> {
+  /** BF_SERVER_BOOKING_TEAMS_v1 */ teamEmails?: string[] | null; teamLabel?: string; extraTags?: string[] }): Promise<BookingResult> {
   const type = input.meetingType ?? DEFAULT_MEETING_TYPE;
-  if (["pgi-call","pgi-teams"].includes(type.slug) && !input.pgi) {
-    return { ok:false, reason:"pgi_context_required" };
-  }
   const match = (await openSlots(input.now ?? new Date(), input.staffId, type.id ? type.max_days_ahead + 1 : 15, type, input.hours, input.teamEmails)).find((s) => new Date(s.startsAt).getTime() === input.startsAt.getTime());
   if (!match) return { ok: false, reason: "slot_taken" };
   const everyone = await bookableStaff();
@@ -187,35 +184,31 @@ export async function createBooking(input: { kind: BookingKind; startsAt: Date; 
   const tags = ["booked_call", ...(input.extraTags ?? [])];
   const location = input.kind === "phone" ? "Phone call - Boreal calls " + (phone ?? "") : "Microsoft Teams";
 
-  // BI owns PGI contacts, meetings, consent and outreach. Only reserve the calendar here.
-  let contactId: string | null = null;
+  // 1. Contact: find by email or last-10 phone; fill what is missing; tag; owner if none.
+  const contact = await pool.query<{ id: string; name: string | null; email: string | null; phone: string | null; owner_id: string | null }>(
+    `SELECT id::text, name, email, phone, owner_id::text FROM contacts
+      WHERE silo = 'BF' AND merged_into_id IS NULL
+        AND (lower(email) = lower($1) OR ($2::text IS NOT NULL AND right(regexp_replace(COALESCE(phone,''), '[^0-9]', '', 'g'), 10) = right(regexp_replace($2::text, '[^0-9]', '', 'g'), 10)))
+      ORDER BY updated_at DESC NULLS LAST LIMIT 1`, [input.email, phone]);
+  let contactId = contact.rows[0]?.id ?? null;
   let contactCreated = false;
-  if (!input.pgi) {
-    // 1. Contact: find by email or last-10 phone; fill what is missing; tag; owner if none.
-    const contact = await pool.query<{ id: string; name: string | null; email: string | null; phone: string | null; owner_id: string | null }>(
-      `SELECT id::text, name, email, phone, owner_id::text FROM contacts
-        WHERE silo = 'BF' AND merged_into_id IS NULL
-          AND (lower(email) = lower($1) OR ($2::text IS NOT NULL AND right(regexp_replace(COALESCE(phone,''), '[^0-9]', '', 'g'), 10) = right(regexp_replace($2::text, '[^0-9]', '', 'g'), 10)))
-        ORDER BY updated_at DESC NULLS LAST LIMIT 1`, [input.email, phone]);
-    contactId = contact.rows[0]?.id ?? null;
-    if (contactId) {
-      await pool.query(
-        `UPDATE contacts SET name = COALESCE(NULLIF(name, ''), $2), email = COALESCE(NULLIF(email, ''), $3), phone = COALESCE(NULLIF(phone, ''), $4),
-                tags = (SELECT ARRAY(SELECT DISTINCT unnest(COALESCE(tags, '{}') || $6::text[]))),
-                owner_id = COALESCE(owner_id, $5::uuid), updated_at = now()
-          WHERE id = $1::uuid`, [contactId, input.name, input.email, phone, staff.id, tags]);
-    } else {
-      const ins = await pool.query<{ id: string }>(
-        `INSERT INTO contacts (id, name, email, phone, silo, tags, owner_id, created_at, updated_at) VALUES ($1,$2,$3,$4,'BF',$6::text[],$5::uuid,now(),now()) RETURNING id::text`,
-        [randomUUID(), input.name, input.email, phone, staff.id, tags]);
-      contactId = ins.rows[0]!.id;
-      contactCreated = true;
-      // BF_SERVER_v869_LEAD_ROTATION - a new lead from the team page gets its owner in turn (a booking on someone's own
-      // page stays theirs).
-      if (!input.staffId && !input.teamEmails) {
-        const { assignRotatingOwner } = await import("../leads/leadRotation.js");
-        await assignRotatingOwner(pool as any, contactId, "booking", { replaceOwnerId: staff.id, silo: "BF" });
-      }
+  if (contactId) {
+    await pool.query(
+      `UPDATE contacts SET name = COALESCE(NULLIF(name, ''), $2), email = COALESCE(NULLIF(email, ''), $3), phone = COALESCE(NULLIF(phone, ''), $4),
+              tags = (SELECT ARRAY(SELECT DISTINCT unnest(COALESCE(tags, '{}') || $6::text[]))),
+              owner_id = COALESCE(owner_id, $5::uuid), updated_at = now()
+        WHERE id = $1::uuid`, [contactId, input.name, input.email, phone, staff.id, tags]);
+  } else {
+    const ins = await pool.query<{ id: string }>(
+      `INSERT INTO contacts (id, name, email, phone, silo, tags, owner_id, created_at, updated_at) VALUES ($1,$2,$3,$4,'BF',$6::text[],$5::uuid,now(),now()) RETURNING id::text`,
+      [randomUUID(), input.name, input.email, phone, staff.id, tags]);
+    contactId = ins.rows[0]!.id;
+    contactCreated = true;
+    // BF_SERVER_v869_LEAD_ROTATION - a new lead from the team page gets its owner in turn (a booking on someone's own
+    // page stays theirs).
+    if (!input.staffId && !input.teamEmails) {
+      const { assignRotatingOwner } = await import("../leads/leadRotation.js");
+      await assignRotatingOwner(pool as any, contactId, "booking", { replaceOwnerId: staff.id, silo: "BF" });
     }
   }
 
@@ -223,58 +216,43 @@ export async function createBooking(input: { kind: BookingKind; startsAt: Date; 
   const id = randomUUID();
   const meetingId = randomUUID();
   const manage = newManageToken(); // BF_SERVER_v869_BOOKING_PAGES
-  if (input.pgi) {
-    try {
-      await pool.query(
-        `INSERT INTO client_bookings (id,staff_user_id,staff_email,kind,starts_at,duration_min,
-           client_name,client_email,client_phone,notes,manage_token_hash,pgi)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb)`,
-        [id,staff.id,mailboxOf(staff),input.kind,input.startsAt.toISOString(),type.duration_min,
-          input.name,input.email,phone,input.notes,manage.hash,JSON.stringify(input.pgi)]);
-    } catch (err) {
-      if ((err as {code?:string}).code === "23505") return { ok:false, reason:"slot_taken" };
-      throw err;
-    }
-  } else {
-    await pool.query(`INSERT INTO client_bookings (id, contact_id, staff_user_id, staff_email, kind, starts_at, duration_min, client_name, client_email, client_phone, notes, crm_meeting_id, meeting_type_id, manage_token_hash, sms_reminders)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, [id, contactId, staff.id, mailboxOf(staff), input.kind, input.startsAt.toISOString(), type.duration_min, input.name, input.email, phone, input.notes, meetingId, type.id, manage.hash, input.smsReminders === true && Boolean(phone)]);
-    await pool.query(`INSERT INTO crm_meetings (id, title, attendee_description, start_at, end_at, location, attendees_json, owner_id, contact_id, silo, meeting_type, status)
-       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::uuid,$9::uuid,'BF',$10,'scheduled')`,
-      [meetingId, subject, input.notes, input.startsAt.toISOString(), end.toISOString(), location, JSON.stringify([{ name: input.name, email: input.email, phone }]), staff.id, contactId, input.kind]);
+  await pool.query(`INSERT INTO client_bookings (id, contact_id, staff_user_id, staff_email, kind, starts_at, duration_min, client_name, client_email, client_phone, notes, crm_meeting_id, meeting_type_id, manage_token_hash, sms_reminders)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, [id, contactId, staff.id, mailboxOf(staff), input.kind, input.startsAt.toISOString(), type.duration_min, input.name, input.email, phone, input.notes, meetingId, type.id, manage.hash, input.smsReminders === true && Boolean(phone)]);
+  await pool.query(`INSERT INTO crm_meetings (id, title, attendee_description, start_at, end_at, location, attendees_json, owner_id, contact_id, silo, meeting_type, status)
+     VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::uuid,$9::uuid,'BF',$10,'scheduled')`,
+    [meetingId, subject, input.notes, input.startsAt.toISOString(), end.toISOString(), location, JSON.stringify([{ name: input.name, email: input.email, phone }]), staff.id, contactId, input.kind]);
 
-    const { emitAutomationEvent } = await import("../modules/automation/automationEngine.js");
-    if (contactCreated) void emitAutomationEvent("contact.created", { silo: "BF", contactId, data: { source: "booking" } });
-    void emitAutomationEvent("booking.created", { silo: "BF", contactId, data: { booking_id: id, kind: input.kind, starts_at: input.startsAt.toISOString(), staff_user_id: staff.id } });
-  }
+  const { emitAutomationEvent } = await import("../modules/automation/automationEngine.js");
+  if (contactCreated) void emitAutomationEvent("contact.created", { silo: "BF", contactId, data: { source: "booking" } });
+  void emitAutomationEvent("booking.created", { silo: "BF", contactId, data: { booking_id: id, kind: input.kind, starts_at: input.startsAt.toISOString(), staff_user_id: staff.id } });
 
   // 3. Outlook.
   const bodyLines = [input.kind === "phone" ? "We will call you at " + (phone ?? "the number you gave") + "." : "Join with the Teams link in this invitation.", input.notes ? "Notes: " + input.notes : ""].filter(Boolean);
   let ev: { id?: string; onlineMeeting?: { joinUrl?: string } };
   try {
     const resp = await graphAppFetch(`/users/${encodeURIComponent(mailboxOf(staff))}/events`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
-      ...(input.pgi ? { transactionId:id } : {}), subject, body: { contentType: "Text", content: bodyLines.join(String.fromCharCode(10)) }, start: { dateTime: input.startsAt.toISOString().slice(0, 19), timeZone: "UTC" }, end: { dateTime: end.toISOString().slice(0, 19), timeZone: "UTC" }, attendees: [{ emailAddress: { address: input.email, name: input.name }, type: "required" }], location: { displayName: location }, isOnlineMeeting: input.kind === "teams", ...(input.kind === "teams" ? { onlineMeetingProvider: "teamsForBusiness" } : {}), allowNewTimeProposals: false,
+      subject, body: { contentType: "Text", content: bodyLines.join(String.fromCharCode(10)) }, start: { dateTime: input.startsAt.toISOString().slice(0, 19), timeZone: "UTC" }, end: { dateTime: end.toISOString().slice(0, 19), timeZone: "UTC" }, attendees: [{ emailAddress: { address: input.email, name: input.name }, type: "required" }], location: { displayName: location }, isOnlineMeeting: input.kind === "teams", ...(input.kind === "teams" ? { onlineMeetingProvider: "teamsForBusiness" } : {}), allowNewTimeProposals: false,
     }) });
     if (!resp.ok) throw new Error("graph_create_event_failed status=" + resp.status + " " + (await resp.text().catch(() => "")).slice(0, 200)); // swallow-ok
     ev = (await resp.json()) as { id?: string; onlineMeeting?: { joinUrl?: string } };
-    if (input.pgi && !ev.id) throw new Error("graph_booking_not_confirmed");
   } catch (err) {
     const reason = (err instanceof Error ? err.message : String(err)).slice(0, 300);
     console.error("[booking] Outlook event failed; CRM records kept and marked failed", { bookingId: id, meetingId, contactId, reason });
     await pool.query(`UPDATE client_bookings SET status = 'failed', failure_reason = $2 WHERE id = $1`, [id, reason]);
-    if (!input.pgi) await pool.query(`UPDATE crm_meetings SET status = 'failed', updated_at = now() WHERE id = $1`, [meetingId]);
+    await pool.query(`UPDATE crm_meetings SET status = 'failed', updated_at = now() WHERE id = $1`, [meetingId]);
     throw new BookingCalendarError(reason, id);
   }
   const joinUrl = ev.onlineMeeting?.joinUrl ?? null;
   await pool.query(`UPDATE client_bookings SET graph_event_id = $2, join_url = $3 WHERE id = $1`, [id, ev.id ?? null, joinUrl]);
-  if (!input.pgi) await pool.query(`UPDATE crm_meetings SET graph_id = $2, location = COALESCE($3, location), updated_at = now() WHERE id = $1`, [meetingId, ev.id ?? null, joinUrl]);
+  await pool.query(`UPDATE crm_meetings SET graph_id = $2, location = COALESCE($3, location), updated_at = now() WHERE id = $1`, [meetingId, ev.id ?? null, joinUrl]);
   // BF_SERVER_v888_TEAMS_IN_APP - register the Teams booking like a CRM-scheduled meeting, so the
   // client can join it in the app and the existing poller brings back the recording link,
   // transcript and Maya summary onto the contact's timeline. Auto-record as the CRM popup does.
-  if (!input.pgi && input.kind === "teams" && contactId && ev.id && joinUrl) {
+  if (input.kind === "teams" && ev.id && joinUrl) {
     const { registerBookingTeamsMeeting } = await import("./teams/inAppMeetings.js");
     await registerBookingTeamsMeeting({ contactId, crmMeetingId: meetingId, staffUserId: staff.id, staffMailbox: mailboxOf(staff), subject, graphEventId: ev.id, joinUrl, startsAt: input.startsAt, endsAt: end });
     const { enableAutoRecording } = await import("./teams/autoRecord.js");
     void enableAutoRecording(pool, ev.id, mailboxOf(staff), joinUrl);
   }
-  return { ok: true, booking: { id, startsAt: input.startsAt.toISOString(), staffFirstName: staff.first_name, kind: input.kind, joinUrl, manageToken: manage.token, contactId: contactId ?? undefined, contactCreated, durationMin: type.duration_min } };
+  return { ok: true, booking: { id, startsAt: input.startsAt.toISOString(), staffFirstName: staff.first_name, kind: input.kind, joinUrl, manageToken: manage.token, contactId: contactId!, contactCreated, durationMin: type.duration_min } };
 }

@@ -1,4 +1,3 @@
-import { enabled as pgiEnabled } from "../pgi/events.js";
 import { brokerageTimeZone, zoneLabel } from "../settingsPack/boreal.js"; // BF_SERVER_v869_BOOKING_PAGES - Alberta time, UTC-6 all year
 // BF_SERVER_CLIENT_BOOKING_v738 - public booking API used by the client app's booking pages.
 // BF_SERVER_v869_SETTINGS_PACK_BOOKING - public booking pages: GET /page/:slug (a staff member's page, or "team" for round
@@ -80,7 +79,7 @@ async function sendConfirmation(to: string, msg: BookingMessageInput, bookingId:
   }
 }
 
-type BookBody = { kind?: unknown; name?: unknown; email?: unknown; phone?: unknown; startsAt?: unknown; staffId?: unknown; notes?: unknown; meetingTypeId?: unknown; sms_reminders?: unknown; website?: unknown; team?: unknown; rep?: unknown; campaign?: unknown; company?: unknown };
+type BookBody = { kind?: unknown; name?: unknown; email?: unknown; phone?: unknown; startsAt?: unknown; staffId?: unknown; notes?: unknown; meetingTypeId?: unknown; sms_reminders?: unknown; website?: unknown; team?: unknown; rep?: unknown };
 
 async function book(req: any, res: any, b: BookBody, opts: { staffId?: string | null; source: string; previous?: { id: string; contactId: string | null }; smsReminders?: boolean } = { source: "website_booking" }) {
   // BF_SERVER_BOOKING_TEAMS_v1 - a team page sets the people, the hours and the call length for the chosen kind.
@@ -105,14 +104,9 @@ async function book(req: any, res: any, b: BookBody, opts: { staffId?: string | 
   // BF_SERVER_v789_CASL_EXPRESS_CONSENT - only an explicit casl_consent === true; recorded once the booking has
   // created or matched the contact (also when only the calendar failed). Text reminders need it too.
   const consent = parseExpressCaslConsent(b);
-  const recordConsent = () => team?.leadTo === "bi" ? Promise.resolve() : recordExpressCaslConsent((sql, params) => pool.query(sql, params as any[]), { email, silo: "BF" }, consent, opts.source);
+  const recordConsent = () => recordExpressCaslConsent((sql, params) => pool.query(sql, params as any[]), { email, silo: "BF" }, consent, opts.source);
   const settings = await bookingSettings(db());
   const rep = team ? repCode(b.rep) : null;
-  const company = typeof b.company === "string" ? b.company.trim().slice(0,200) || null : null;
-  const campaign = typeof b.campaign === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(b.campaign) ? b.campaign : null;
-  const pgi = team?.leadTo === "bi" ? {
-    rep, company, campaign, publish:pgiEnabled(), ...(opts.previous ? {previous:opts.previous.id} : {}),
-  } : undefined;
   const staffId = team ? null : opts.staffId !== undefined ? opts.staffId : (typeof b.staffId === "string" && b.staffId !== "any" ? b.staffId : null);
   // BF_SERVER_BOOKING_SKIP_REVIEW_v1 - a store reviewer's booking writes and sends nothing.
   if (isStoreReviewBooking(email, phoneE164)) {
@@ -122,7 +116,7 @@ async function book(req: any, res: any, b: BookBody, opts: { staffId?: string | 
   }
   try {
     const out = await createBooking({
-      pgi, kind, startsAt, staffId, name, email, phone: phoneE164, notes: [String(b.notes ?? "").trim().slice(0, 1000), rep ? `Referred by rep ${rep}` : ""].filter(Boolean).join(" | ") || null,
+      kind, startsAt, staffId, name, email, phone: phoneE164, notes: [String(b.notes ?? "").trim().slice(0, 1000), rep ? `Referred by rep ${rep}` : ""].filter(Boolean).join(" | ") || null,
       meetingType: type, hours: team ? teamHours(team) : settings.hours, ...(team ? { teamEmails: team.emails, teamLabel: team.label, extraTags: [...team.tags, ...(rep ? [`rep:${rep}`] : [])] } : {}), smsReminders: opts.smsReminders ?? (b.sms_reminders === true && consent !== null),
     });
     if (!out.ok) { res.status(409).json({ error: out.reason, message: "That time was just taken. Please pick another." }); return null; }
@@ -135,7 +129,7 @@ async function book(req: any, res: any, b: BookBody, opts: { staffId?: string | 
       booking_id: out.booking.id, starts_at: out.booking.startsAt, meeting_type: type.name, kind, source: opts.source, ...(opts.previous ? { previous_booking_id: opts.previous.id } : {}),
     });
     void sendConfirmation(email, msg, out.booking.id);
-    if (team && !pgi?.publish && !opts.previous) void forwardTeamLead(team, { name, email, phone: phoneE164, rep, company });
+    if (team) void forwardTeamLead(team, { name, email, phone: phoneE164, rep });
     return out;
   } catch (err) {
     if (err instanceof BookingCalendarError) await recordConsent();
@@ -206,7 +200,6 @@ router.post("/manage/:token/reschedule", safeHandler(async (req: any, res: any) 
   if (!b) return;
   if (b.status !== "booked" || new Date(b.starts_at).getTime() <= Date.now()) { res.status(409).json({ error: "not_changeable", message: "This booking can no longer be changed." }); return; }
   const body: BookBody = {
-    ...(b.pgi ? {team:"pgi", rep:b.pgi.rep, company:b.pgi.company, campaign:b.pgi.campaign} : {}),
     kind: b.kind, name: b.client_name, email: b.client_email ?? "", phone: b.client_phone ?? "", startsAt: req.body?.startsAt,
     meetingTypeId: b.meeting_type_id ?? undefined, sms_reminders: b.sms_reminders, notes: null,
   };

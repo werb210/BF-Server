@@ -93,7 +93,7 @@ export async function meetings(q: Record<string, unknown>) {
             count(*) FILTER (WHERE b.status <> 'cancelled' AND b.starts_at >= now())::int AS upcoming,
             count(*) FILTER (WHERE EXISTS (SELECT 1 FROM applications a WHERE a.contact_id = b.contact_id AND a.funded_at IS NOT NULL AND a.funded_at > b.starts_at))::int AS led_to_funded
        FROM client_bookings b LEFT JOIN users u ON u.id = b.staff_user_id
-      WHERE b.pgi IS NULL AND b.created_at >= now() - ($1 || ' days')::interval
+      WHERE b.created_at >= now() - ($1 || ' days')::interval
       GROUP BY 1 ORDER BY 2 DESC`,
     [d],
   );

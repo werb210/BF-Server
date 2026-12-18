@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 // BF_SERVER_LINKEDIN_ADS_CONNECT_v1 - Connect LinkedIn Ads from the portal.
 //
 // LinkedIn approved app 264632498 for Lead Sync, Matched Audiences and the Conversions API. An Admin pastes the
@@ -222,12 +221,12 @@ export async function finishAdsConnect(db: Q, code: string, userId: string | nul
   }
   const organizations = await discoverOrganizations(http);
   await db.query(
-    `INSERT INTO linkedin_ads_connection (id, connected_by, connected_at, scopes, refresh_expires_at, accounts, organizations, member_urn, grant_fingerprint, updated_at)
-     VALUES (1, $1::uuid, now(), $2, $3, $4::jsonb, $5::jsonb, $6, $7, now())
-     ON CONFLICT (id) DO UPDATE SET connected_by = EXCLUDED.connected_by, connected_at = now(), scopes = EXCLUDED.scopes, grant_fingerprint=EXCLUDED.grant_fingerprint,
+    `INSERT INTO linkedin_ads_connection (id, connected_by, connected_at, scopes, refresh_expires_at, accounts, organizations, member_urn, updated_at)
+     VALUES (1, $1::uuid, now(), $2, $3, $4::jsonb, $5::jsonb, $6, now())
+     ON CONFLICT (id) DO UPDATE SET connected_by = EXCLUDED.connected_by, connected_at = now(), scopes = EXCLUDED.scopes,
        refresh_expires_at = EXCLUDED.refresh_expires_at, accounts = EXCLUDED.accounts, organizations = EXCLUDED.organizations,
        member_urn = COALESCE(EXCLUDED.member_urn, linkedin_ads_connection.member_urn), updated_at = now()`,
-    [userId, scopes, refreshExpiresAt ? refreshExpiresAt.toISOString() : null, JSON.stringify(accounts), JSON.stringify(organizations), memberUrn, tok.scope ? createHash("sha256").update(refresh).digest("hex") : null],
+    [userId, scopes, refreshExpiresAt ? refreshExpiresAt.toISOString() : null, JSON.stringify(accounts), JSON.stringify(organizations), memberUrn],
   );
   return { accounts, accountId, scopes };
 }

@@ -1,4 +1,3 @@
-import { permitted, audienceHashes } from "../../pgi/ads.js";
 // BF_SERVER_LINKEDIN_AUDIENCE_PUSH_v1 - Matched Audiences sent straight to LinkedIn (no CSV download and upload).
 //
 // The same ideal-client list as the hashed CSV (googleAdsCustomerMatch: funded clients, SHA-256 of the lowercased,
@@ -16,7 +15,6 @@ const BATCH = 5000; // LinkedIn's limit per BATCH_CREATE on /dmpSegments/{id}/us
 const SHA256 = /^[0-9a-f]{64}$/;
 
 export function audienceName(silo: string, kind: AudienceKind): string {
-  if (silo==="BI") return "BRM PGI - "+kind;
   return kind === "seed" ? `Boreal ${silo} - ideal funded clients` : `Boreal ${silo} - all funded clients (exclude)`;
 }
 
@@ -28,8 +26,7 @@ export async function hashedEmails(silo: string, filters: IcpFilters, kind: Audi
 async function sendUsers(http: Http, segmentId: string, action: "ADD" | "REMOVE", hashes: string[]): Promise<void> {
   for (let i = 0; i < hashes.length; i += BATCH) {
     const elements = hashes.slice(i, i + BATCH).map((h) => ({ action, userIds: [{ idType: "SHA256_EMAIL", idValue: h }] }));
-    const {body} = await liRest(`/dmpSegments/${encodeURIComponent(segmentId)}/users`, { method: "POST", restliMethod: "BATCH_CREATE", body: JSON.stringify({ elements }) }, http);
-    if (body.elements?.some((e:any)=>e.error || Number(e.status)>=400)) throw new Error("Audience batch refused");
+    await liRest(`/dmpSegments/${encodeURIComponent(segmentId)}/users`, { method: "POST", restliMethod: "BATCH_CREATE", body: JSON.stringify({ elements }) }, http);
   }
 }
 
@@ -39,13 +36,11 @@ export async function pushLinkedInAudience(deps: PushDeps, silo: string, kind: A
   const { db } = deps;
   const http = deps.http ?? defaultHttp;
   const account = adsAccountId();
-  if (!adsConnected() || !account || (silo==="BI" && !await permitted(db,"rw_dmp_segments"))) return { configured: false, total: 0, added: 0, removed: 0 };
-  const current = silo==="BI" ? await audienceHashes(db,kind) : await (deps.hashes ?? hashedEmails)(silo, filters, kind);
+  if (!adsConnected() || !account) return { configured: false, total: 0, added: 0, removed: 0 };
+  const current = await (deps.hashes ?? hashedEmails)(silo, filters, kind);
   const name = audienceName(silo, kind);
-  // Keep PGI permissions and member diffs separate from legacy funded lists and other accounts.
-  const segmentKind = silo==="BI" ? `pgi_${account}_${kind}` : kind;
   try {
-    const existing = await db.query(`SELECT segment_id FROM linkedin_audiences WHERE silo = $1 AND kind = $2`, [silo, segmentKind]);
+    const existing = await db.query(`SELECT segment_id FROM linkedin_audiences WHERE silo = $1 AND kind = $2`, [silo, kind]);
     let segmentId = existing.rows[0]?.segment_id ? String(existing.rows[0].segment_id) : "";
     let created = false;
     if (!segmentId) {
@@ -58,32 +53,31 @@ export async function pushLinkedInAudience(deps: PushDeps, silo: string, kind: A
       await db.query(
         `INSERT INTO linkedin_audiences (silo, kind, segment_id, name) VALUES ($1, $2, $3, $4)
          ON CONFLICT (silo, kind) DO UPDATE SET segment_id = EXCLUDED.segment_id, name = EXCLUDED.name`,
-        [silo, segmentKind, segmentId, name],
+        [silo, kind, segmentId, name],
       );
       created = true;
       await (deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(5000); // LinkedIn: wait 5 s before adding users
     }
-    const prev = await db.query(`SELECT email_sha256 FROM linkedin_audience_members WHERE silo = $1 AND kind = $2`, [silo, segmentKind]);
+    const prev = await db.query(`SELECT email_sha256 FROM linkedin_audience_members WHERE silo = $1 AND kind = $2`, [silo, kind]);
     const before = new Set<string>(prev.rows.map((r: any) => String(r.email_sha256)));
     const now = new Set(current);
     const add = current.filter((h) => !before.has(h));
     const remove = [...before].filter((h) => !now.has(h));
-    if (silo === "BI") await sendUsers(http, segmentId, "REMOVE", remove);
     await sendUsers(http, segmentId, "ADD", add);
-    if (silo !== "BI") await sendUsers(http, segmentId, "REMOVE", remove);
+    await sendUsers(http, segmentId, "REMOVE", remove);
     if (add.length) {
       await db.query(
         `INSERT INTO linkedin_audience_members (silo, kind, email_sha256) SELECT $1, $2, unnest($3::text[]) ON CONFLICT DO NOTHING`,
-        [silo, segmentKind, add],
+        [silo, kind, add],
       );
     }
-    if (remove.length) await db.query(`DELETE FROM linkedin_audience_members WHERE silo = $1 AND kind = $2 AND email_sha256 = ANY($3::text[])`, [silo, segmentKind, remove]);
-    await db.query(`UPDATE linkedin_audiences SET last_pushed_at = now(), last_count = $3, last_error = NULL WHERE silo = $1 AND kind = $2`, [silo, segmentKind, current.length]);
+    if (remove.length) await db.query(`DELETE FROM linkedin_audience_members WHERE silo = $1 AND kind = $2 AND email_sha256 = ANY($3::text[])`, [silo, kind, remove]);
+    await db.query(`UPDATE linkedin_audiences SET last_pushed_at = now(), last_count = $3, last_error = NULL WHERE silo = $1 AND kind = $2`, [silo, kind, current.length]);
     return { configured: true, segmentId, name, created, total: current.length, added: add.length, removed: remove.length };
   } catch (err) {
     const error = String((err as Error)?.message ?? err).slice(0, 300);
     console.warn("[linkedin_audiences] push failed", { silo, kind, message: error });
-    await db.query(`UPDATE linkedin_audiences SET last_error = $3 WHERE silo = $1 AND kind = $2`, [silo, segmentKind, error])
+    await db.query(`UPDATE linkedin_audiences SET last_error = $3 WHERE silo = $1 AND kind = $2`, [silo, kind, error])
       .catch((e: unknown) => console.warn("[linkedin_audiences] could not record the error", { message: (e as Error)?.message }));
     return { configured: true, name, total: current.length, added: 0, removed: 0, error };
   }

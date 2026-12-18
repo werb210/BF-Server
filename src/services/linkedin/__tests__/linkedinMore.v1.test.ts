@@ -1,4 +1,3 @@
-import {vi} from "vitest";
 // BF_SERVER_LINKEDIN_MORE_v1 - page numbers and comments, lead follow-up, event emails, post drafts.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { resetLinkedInTokenCacheForTests } from "../adsAuth.js";
@@ -113,12 +112,13 @@ describe("LinkedIn event emails", () => {
 });
 
 describe("Maya post drafts", () => {
-  it("rejects BI and PGI generated posts before calling AI", async () => {
-    const ai = vi.fn();
-    for (const [silo,kind] of [["BI","custom"],["BF","pgi"]]) {
-      await expect(draftPosts({query:async()=>({rows:[]})},silo,{kind,notes:"hello"},ai)).rejects.toMatchObject({status:403});
-    }
-    expect(ai).not.toHaveBeenCalled();
+  it("writes three drafts with the silo's brand rules and never says Boreal Insurance", async () => {
+    let prompt = "";
+    const ai = async (m: any[]) => { prompt = m[1].content; return "Boreal Insurance helps lenders.\n---\nDraft two is about personal guarantees for owners.\n---\nDraft three explains the product simply."; };
+    const out = await draftPosts({ query: async () => ({ rows: [] }) }, "BI", { kind: "pgi" }, ai as any);
+    expect(out).toHaveLength(3);
+    expect(out[0]).toContain("Boreal Risk Management");
+    expect(prompt).toContain("Never write 'Boreal Insurance'");
     expect(brandOf("BF").name).toBe("Boreal Financial");
     await expect(draftPosts({ query: async () => ({ rows: [] }) }, "BF", { kind: "custom" }, ai as any)).rejects.toThrow(/Write a few words/);
   });

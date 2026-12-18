@@ -3,7 +3,7 @@
 // requests), whole-folder zip downloads and the file content for "Send to client". Mounted under /api/o365/library
 // (staff sign-in required by the o365 router). Files stay in OneDrive; see src/modules/library.
 import { Router } from "express";
-import { ZipArchive } from "archiver";
+import archiver from "archiver";
 import { Readable } from "node:stream";
 import { safeHandler } from "../middleware/safeHandler.js";
 import { pool } from "../db.js";
@@ -341,7 +341,7 @@ router.get("/zip", safeHandler(async (req: any, res: any) => {
   const safe = rootName.replace(/[^\w .-]+/g, "_").slice(0, 80) || "folder";
   res.setHeader("Content-Type", "application/zip");
   res.setHeader("Content-Disposition", `attachment; filename="${safe}.zip"`);
-  const zip = new ZipArchive({ zlib: { level: 6 } });
+  const zip = archiver("zip", { zlib: { level: 6 } });
   zip.on("warning", (e: unknown) => console.warn("[staff-library] zip warning", e instanceof Error ? e.message : String(e)));
   zip.on("error", (e: unknown) => { console.error("[staff-library] zip failed", e instanceof Error ? e.message : String(e)); res.destroy(); });
   zip.pipe(res);

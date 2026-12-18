@@ -1,4 +1,3 @@
-import { isNotification } from "../pgi/mailPolicy.js";
 // BF_SERVER_SERVICE_BRIDGE_v1
 // The three operations bi-server needs from BF-Server, and nothing else.
 //
@@ -84,17 +83,6 @@ router.get("/bi-documents/:id/file", async (req, res) => {
     console.warn("[service] bi document file failed", { id, message: err?.message });
     return res.status(500).json({ ok: false, error: "file_read_failed" });
   }
-});
-
-// The BI bridge is for human responses and approved deterministic templates.
-router.use(["/mail", "/sms"], (req, res, next) => {
-  const automated = [req.body?.source, req.body?.origin, req.body?.agent]
-    .some(value => /^(maya|agent|ai)(?:$|[-_ ])/i.test(str(value)));
-  if (req.method === "POST" && (automated || req.body?.ai_generated === true || req.body?.aiGenerated === true)) {
-    res.status(403).json({ ok: false, error: "human_communication_required" });
-    return;
-  }
-  next();
 });
 
 router.post("/sms", async (req, res) => {
@@ -211,14 +199,6 @@ router.post("/tasks", async (req, res) => {
   if (!title) { res.status(400).json({ ok: false, error: "title_required" }); return; }
   const assignee = str(req.body?.assignee_user_id) || SERVICE_USER_ID;
   const silo = String((req as any).user?.silo ?? "BF");
-  // BI's flow worker posts click-triggered call prompts as ordinary TODOs.
-  const callPrompt = /^(?:cold[ -]*call|call|phone|dial|ring)\b/im;
-  const notes = str(req.body?.notes);
-  const isCall = str(req.body?.type).toUpperCase() === "CALL" || callPrompt.test(title) || callPrompt.test(notes);
-  const fromClick = /\bclicked\b/i.test(title) || /they clicked a link/i.test(notes);
-  if (silo === "BI" && isCall && (fromClick || req.body?.requested_callback !== true)) {
-    res.status(403).json({ok:false,error:"requested_callback_required"}); return;
-  }
   const type = ["CALL", "EMAIL", "SMS", "TODO"].includes(str(req.body?.type)) ? str(req.body?.type) : "TODO";
   const priority = ["NONE", "LOW", "MEDIUM", "HIGH"].includes(str(req.body?.priority)) ? str(req.body?.priority) : "NONE";
   try {
@@ -349,7 +329,7 @@ router.get("/mail/replies", safeHandler(async (req: any, res: any) => {
       return { from, at: m.receivedDateTime ?? null, subject: String(m.subject ?? "").slice(0, 300), snippet: replyBody(m.body?.content, 600),
         ...(info.autoReply ? { auto_reply: true, left: info.left, referrals: info.referrals, phone_only: info.phoneOnly ?? [] } : {}) };
     })
-    .filter((m) => m.from && !isNotification(m.from) && m.from !== mailbox && m.at);
+    .filter((m) => m.from && m.from !== mailbox && m.at);
   return res.json({ ok: true, connected: true, replies });
 }));
 
@@ -380,8 +360,7 @@ async function recordBridgeSmsOnTimeline(to: string, body: string): Promise<void
     await pool.query(
       `INSERT INTO crm_timeline_events (contact_id, event_type, payload)
        SELECT c.id, 'sms_marketing_sent', $2::jsonb FROM contacts c
-        WHERE c.silo = 'BI' AND c.merged_into_id IS NULL
-          AND c.phone IS NOT NULL AND regexp_replace(c.phone, '\\D', '', 'g') = $1`,
+        WHERE c.phone IS NOT NULL AND regexp_replace(c.phone, '\\D', '', 'g') = $1`,
       [digits, JSON.stringify({ body, source: "bi_sequence" })],
     );
   } catch (err) {
