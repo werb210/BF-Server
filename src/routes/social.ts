@@ -1,4 +1,3 @@
-import { denyPgiAi } from "../pgi/communications.js";
 // BF_SERVER_v937_SOCIAL_POSTING - /api/social: connect social accounts, then write one post and publish or schedule it
 // to any of them. Each silo has its own accounts and posts.
 //   GET    /callback/:provider          PUBLIC - the network sends the browser back here after sign-in
@@ -137,8 +136,8 @@ router.post("/posts", canPost, needCrypto, safeHandler(async (req: any, res: any
   }
 }));
 
-// BF_SERVER_LINKEDIN_MORE_v1 (5) - Maya drafts posts. POST /drafts { kind: funded|rates|custom, notes?, link? } -> { drafts }
-router.post("/drafts", canPost, denyPgiAi, safeHandler(async (req: any, res: any) => {
+// BF_SERVER_LINKEDIN_MORE_v1 (5) - Maya drafts posts. POST /drafts { kind: funded|rates|pgi|custom, notes?, link? } -> { drafts }
+router.post("/drafts", canPost, safeHandler(async (req: any, res: any) => {
   try { res.json({ ok: true, drafts: await draftPosts(pool as any, resolveSiloFromRequest(req), req.body ?? {}) }); }
   catch (err: any) {
     if (err?.status === 400) return res.status(400).json({ ok: false, error: "validation_error", message: err.message });

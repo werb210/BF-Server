@@ -49,13 +49,13 @@ export async function noteReply(db: Pick<Pool, "query">, rep: InboundReply): Pro
 }
 
 /** A booking (Microsoft Bookings or a meeting) with someone from the outreach. */
-export async function noteBooking(db: Pick<Pool, "query">, email: string, start: string | null, source: string, silo: string): Promise<void> {
+export async function noteBooking(db: Pick<Pool, "query">, email: string, start: string | null, source: string): Promise<void> {
   const e = String(email ?? "").trim().toLowerCase();
   if (!e.includes("@")) return;
-  for (const c of await reachedContactsByEmail(db, e, silo)) {
+  for (const c of await reachedContactsByEmail(db, e)) {
     await recordEvent(db, { contactId: c.id, kind: "booked", detail: { start, source }, actor: "Booking" }).catch(() => false);
   }
-  if (silo==="BI") await postBi("/engagement/event", { email: e, kind: "booked", start, source });
+  await postBi("/engagement/event", { email: e, kind: "booked", start, source });
 }
 
 // BF_SERVER_SENT_ITEMS_RESPONDED_v1 - a staff member emailed someone from Outlook or the portal (found in their Sent

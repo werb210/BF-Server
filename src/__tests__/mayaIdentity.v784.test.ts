@@ -89,20 +89,13 @@ describe("v784 Maya identity from the verified token only", () => {
     expect(c.body.phone).toBeUndefined();
   });
 
-  it("blocks BI and PGI through direct proxy paths even with conflicting BF headers", async () => {
-    for (const path of ["/api/maya/message","/api/maya/chat","/api/ai/maya/message","/api/maya/website-chat"]) {
-      expect((await request(app).post(path).set("X-Silo","BI").send({message:"hello"})).status).toBe(403);
-      expect((await request(app).post(path).set("X-Silo","BF").send({product:"pgi",message:"hello"})).status).toBe(403);
-    }
-  });
-
   it("staff token -> staff identity loaded from users, body staff ignored", async () => {
-    await request(app).post("/api/maya/chat").set("Authorization", staffTok).set("X-Silo", "BF").send({ message: "hi", staff: { id: "evil", role: "Admin" } });
+    await request(app).post("/api/maya/chat").set("Authorization", staffTok).set("X-Silo", "BI").send({ message: "hi", staff: { id: "evil", role: "Admin" } });
     const c = lastCall();
     expect(c.url).toBe("http://maya.test/api/maya/chat");
     expect(c.headers["X-Maya-Audience"]).toBe("staff");
     expect(c.ctx.staff).toEqual({ id: STAFF_ID, name: "Sam Staff", email: "sam@boreal.test", role: "Staff" });
-    expect(c.ctx.silo).toBe("BF");
+    expect(c.ctx.silo).toBe("BI");
     expect(c.body.staff).toBeUndefined();
   });
 

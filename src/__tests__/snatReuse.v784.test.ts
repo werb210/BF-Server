@@ -12,16 +12,9 @@ describe("outbound clients are reused, so the server stops burning Azure SNAT po
     expect(sharedOpenAI("k1")).not.toBe(sharedOpenAI("k2"));
   });
   it("one Twilio client per account, with keep-alive connections", () => {
-    // Twilio substitutes a proxy agent that ignores keepAlive on proxy-configured
-    // development hosts. Exercise its direct Azure constructor without making any requests.
-    vi.stubEnv("HTTP_PROXY", undefined);
-    try {
-      const a = sharedTwilio("AC" + "1".repeat(32), "tok");
-      expect(sharedTwilio("AC" + "1".repeat(32), "tok")).toBe(a);
-      expect(a.httpClient?.axios?.defaults?.httpsAgent?.keepAlive).toBe(true);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    const a = sharedTwilio("AC" + "1".repeat(32), "tok");
+    expect(sharedTwilio("AC" + "1".repeat(32), "tok")).toBe(a);
+    expect(a.httpClient?.axios?.defaults?.httpsAgent?.keepAlive).toBe(true);
   });
   it("per-call clients are gone from the busy paths", () => {
     for (const f of ["src/routes/portal.ts", "src/routes/communications.ts", "src/telephony/routes/telephonyRoutes.ts", "src/routes/auth.ts"]) {

@@ -60,15 +60,14 @@ export function repCode(raw: unknown): string | null {
 
 /** Sends a team booking on as a lead to the product's own server (Boreal Insurance for "pgi"), with the rep who gets
  *  the credit. The booking itself is already made; a failure here is logged and nothing else. */
-export async function forwardTeamLead(team: BookingTeam, lead: { name: string; email: string; phone: string | null; rep: string | null; company?: string | null }, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+export async function forwardTeamLead(team: BookingTeam, lead: { name: string; email: string; phone: string | null; rep: string | null }, fetchImpl: typeof fetch = fetch): Promise<boolean> {
   if (team.leadTo !== "bi") return false;
   const base = String(process.env.BI_SERVER_URL ?? "").replace(/\/+$/, "");
   if (!base) { console.warn("[booking] team lead not forwarded: BI_SERVER_URL is not set"); return false; }
   try {
-    if (new URL(base).protocol !== "https:") return false;
     const r = await fetchImpl(`${base}/api/v1/crm/lead`, {
-      method: "POST", redirect:"error", signal:AbortSignal.timeout(10000), headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ source: "us_lenders_quick", company: lead.company ?? null, name: lead.name, email: lead.email, ...(lead.phone ? { phone: lead.phone } : {}), ...(lead.rep ? { rep: lead.rep } : {}) }),
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source: "us_lenders_quick", company: `Booked a ${team.label} call`, name: lead.name, email: lead.email, ...(lead.phone ? { phone: lead.phone } : {}), ...(lead.rep ? { rep: lead.rep } : {}) }),
     });
     if (!r.ok) console.warn("[booking] team lead not forwarded", { team: team.slug, status: r.status });
     return r.ok;

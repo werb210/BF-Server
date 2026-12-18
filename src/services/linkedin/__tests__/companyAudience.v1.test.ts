@@ -4,7 +4,7 @@ import { companyKey, pushCompanyAudience } from "../companyAudience.js";
 import { resetLinkedInTokenCacheForTests } from "../adsAuth.js";
 import { resetVendorKeysForTests } from "../../../integrations/vendorKeys.js";
 
-const ENV = ["PGI_ADS_ENABLED","PGI_AD_ACCOUNT_ID","LINKEDIN_ADS_CLIENT_ID", "LINKEDIN_ADS_CLIENT_SECRET", "LINKEDIN_ADS_REFRESH_TOKEN", "LINKEDIN_ADS_ACCOUNT_ID"];
+const ENV = ["LINKEDIN_ADS_CLIENT_ID", "LINKEDIN_ADS_CLIENT_SECRET", "LINKEDIN_ADS_REFRESH_TOKEN", "LINKEDIN_ADS_ACCOUNT_ID"];
 beforeEach(() => { resetVendorKeysForTests(); resetLinkedInTokenCacheForTests(); Object.assign(process.env, { LINKEDIN_ADS_CLIENT_ID: "c", LINKEDIN_ADS_CLIENT_SECRET: "s", LINKEDIN_ADS_REFRESH_TOKEN: "r", LINKEDIN_ADS_ACCOUNT_ID: "507134640" }); });
 afterEach(() => { for (const k of ENV) delete process.env[k]; });
 
@@ -17,12 +17,9 @@ describe("PGI banks and lenders company audience", () => {
       if (url.endsWith("/dmpSegments")) return new Response("{}", { status: 201, headers: { "x-restli-id": "urn:li:dmpSegment:900" } });
       return new Response("{}", { status: 200 });
     };
-    process.env.PGI_ADS_ENABLED="true";
-    process.env.PGI_AD_ACCOUNT_ID="507134640";
     const q: string[] = [];
     const db = { query: async (sql: string) => {
       q.push(sql);
-      if (sql.includes("FROM linkedin_ads_connection")) return {rows:[{scopes:"r_ads rw_dmp_segments",accounts:[{id:"507134640"}]}]};
       if (sql.includes("SELECT segment_id FROM linkedin_audiences")) return { rows: [] };
       if (sql.includes("FROM linkedin_audience_companies")) return { rows: [{ company_key: "n:old bank", name: "Old Bank", domain: null }] };
       return { rows: [] };
