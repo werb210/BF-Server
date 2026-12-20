@@ -18,7 +18,18 @@ export type CreateCrmMeetingInput = {
   logOnly?: boolean;
   /** The call it came from (call_logs.id), when made from the dialler. */
   callLogId?: string | null;
+  /** BF_SERVER_MEETING_INVITE_REQUIRED_v1 - fail (nothing saved) when the Outlook invite cannot be sent. */
+  requireInvite?: boolean;
 };
+
+/** BF_SERVER_MEETING_INVITE_REQUIRED_v1 (Todd 2026-12-20) - the meeting popup said "booked" while no invite went out
+ *  because the Microsoft connection had lapsed. Now the booking stops with this error instead. */
+export class MeetingInviteError extends Error {
+  constructor(message = "Your Microsoft connection has lapsed, so no invite was sent. Reconnect Microsoft in Settings > Profile and book it again.") {
+    super(message);
+    this.name = "MeetingInviteError";
+  }
+}
 
 export async function createCrmMeeting(input: CreateCrmMeetingInput): Promise<any> {
   const { userId, silo, contactId, companyId, title, logOnly } = input;
@@ -95,6 +106,11 @@ export async function createCrmMeeting(input: CreateCrmMeetingInput): Promise<an
         organizerUpn = null;
       }
     }
+  }
+
+  // BF_SERVER_MEETING_INVITE_REQUIRED_v1 - no Outlook event means nobody was invited: say so, save nothing.
+  if (!logOnly && input.requireInvite && !graphId) {
+    throw new MeetingInviteError(graph ? "Outlook would not create the meeting, so no invite was sent. Try again, or reconnect Microsoft in Settings > Profile." : undefined);
   }
 
   const { rows } = await pool.query(
