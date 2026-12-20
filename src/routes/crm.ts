@@ -25,7 +25,7 @@ import outlookCardRoutes from "./crm/outlookCard.js"; // BF_SERVER_OUTLOOK_CARD_
 import emailContactSettingsRoutes from "./crm/emailContactSettings.js"; // BF_SERVER_EMAIL_CONTACTS_v1
 import activityPreviewRoutes from "./crm/activityPreviews.js"; // BF_SERVER_ACTIVITY_PREVIEWS_v1
 import emailsRoutes from "./crm/emails.js";
-import meetingsRoutes from "./crm/meetings.js";
+import meetingsRoutes, { biMeetingsRouter } from "./crm/meetings.js";
 import callsActivityRoutes from "./crm/calls.js";
 import timelineRoutes from "./crm/timeline.js";
 import sharedMailboxesRoutes from "./crm/sharedMailboxes.js";
@@ -1908,6 +1908,7 @@ router.use("/contacts", contactMergeRoutes);
 router.use("/contacts/:id/notes", notesRoutes);
 router.use("/contacts/:id/emails", emailsRoutes);
 router.use("/contacts/:id/meetings", meetingsRoutes);
+router.use("/bi-meetings", biMeetingsRouter); // BF_SERVER_BI_MEETING_INVITES_v1
 router.use("/contacts/:id/calls", callsActivityRoutes);
 // BF_SERVER_READINESS_SCORE_v1
 // Latest credit-readiness submission for a contact, for the right rail of the CRM record.
