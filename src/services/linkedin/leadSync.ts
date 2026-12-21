@@ -166,6 +166,7 @@ export type LeadSyncDeps = {
   rotate?: (contactId: string, silo: string) => Promise<string | null>;
   emitCreated?: (contactId: string, silo: string) => void;
   forwardToBi?: (db: Q, leadId: string, eventId: string, person: Record<string, string | null>) => Promise<void>;
+  forwardLeadToBi?: (db: Q, leadId: string, person: Record<string, unknown>) => Promise<void>; // BF_SERVER_LINKEDIN_AD_LEADS_TO_BI_v1
   followUp?: FollowUpDeps; // BF_SERVER_LINKEDIN_MORE_v1
 };
 
@@ -184,6 +185,26 @@ async function forwardRegistrationToBi(db: Q, leadId: string, eventId: string, p
     await db.query(`UPDATE linkedin_leads SET bi_forwarded_at = now() WHERE id = $1`, [leadId]);
   } catch (err) {
     console.warn("[linkedin_leads] BI registration forward failed", { leadId, message: (err as Error)?.message });
+  }
+}
+
+/** BF_SERVER_LINKEDIN_AD_LEADS_TO_BI_v1 (Todd 2026-12-21) - a lead from a Boreal Risk Management (BI) ad form also
+ *  goes to BI-Server, which adds them to the BI CRM tagged lender (or broker), so the lender email flow takes them. */
+async function forwardAdLeadToBi(db: Q, leadId: string, person: Record<string, unknown>): Promise<void> {
+  try {
+    const { signServiceToken } = await import("../../auth/serviceTokens.js");
+    const base = String(process.env.BI_SERVER_URL || "https://bi-server-cse0apamgkheb9d5.canadacentral-01.azurewebsites.net").replace(/\/+$/, "");
+    const r = await fetch(`${base}/api/v1/bi/linkedin-leads/from-bf`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${signServiceToken("bi-server", { source: "bf-server" })}` },
+      body: JSON.stringify({ person }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    // 400 = no email: BI cannot use them, so stop retrying (the lead and its task stay here).
+    if (!r.ok && r.status !== 400) { console.warn("[linkedin_leads] BI did not take the ad lead", { status: r.status, leadId }); return; }
+    await db.query(`UPDATE linkedin_leads SET bi_forwarded_at = now() WHERE id = $1`, [leadId]);
+  } catch (err) {
+    console.warn("[linkedin_leads] BI ad lead forward failed", { leadId, message: (err as Error)?.message });
   }
 }
 
@@ -273,8 +294,15 @@ async function handleLead(deps: LeadSyncDeps, http: Http, now: Date, el: any, re
   const { db } = deps;
   const id = String(el?.id ?? "");
   if (!id || el?.testLead === true) { result.skipped++; return false; }
-  const done = await db.query(`SELECT contact_id FROM linkedin_leads WHERE id = $1`, [id]);
-  if (done.rows[0]?.contact_id) { result.skipped++; return false; }
+  const done = await db.query(`SELECT contact_id, silo, lead_type, bi_forwarded_at, form_name, name, email, phone, company, job_title, answers FROM linkedin_leads WHERE id = $1`, [id]);
+  if (done.rows[0]?.contact_id) {
+    const d = done.rows[0];
+    // BF_SERVER_LINKEDIN_AD_LEADS_TO_BI_v1 - a BI ad lead whose forward failed earlier is sent again.
+    if (d.silo === "BI" && d.lead_type !== "EVENT" && !d.bi_forwarded_at) {
+      await (deps.forwardLeadToBi ?? forwardAdLeadToBi)(db, id, { full_name: d.name, email: d.email, phone: d.phone, company: d.company, title: d.job_title, form_name: d.form_name, answers: d.answers ?? [] });
+    }
+    result.skipped++; return false;
+  }
   const urn = parseFormUrn(el?.versionedLeadGenFormUrn);
   const form = urn ? await formFor(db, http, urn.formId, urn.version) : { name: "LinkedIn lead form", silo: "BF", questions: [] };
   // BF_SERVER_LINKEDIN_EVENTS_v1 - a registration for an event created from the portal takes that event's silo.
@@ -311,6 +339,11 @@ async function handleLead(deps: LeadSyncDeps, http: Http, now: Date, el: any, re
   }
   const taskId = await followUpTask(db, form.silo, contact.id, rotated, name, form.name, answers, now);
   await db.query(`UPDATE linkedin_leads SET contact_id = $2::uuid, task_id = $3::uuid WHERE id = $1`, [id, contact.id, taskId]);
+  if (form.silo === "BI" && !eventId) {
+    await (deps.forwardLeadToBi ?? forwardAdLeadToBi)(db, id, { full_name: name || null, first_name: fields.first_name ?? null, last_name: fields.last_name ?? null,
+      email: fields.email ?? null, phone: fields.phone ?? null, company: fields.company ?? null, title: fields.job_title ?? null,
+      city: fields.city ?? null, state: fields.state ?? null, country: fields.country ?? null, form_name: form.name, answers });
+  }
   // A text only goes to someone who ticked the form's own permission box (LinkedIn's consent checkbox).
   const consented = (el?.formResponse?.consentResponses ?? el?.consentResponses ?? []).some((c: any) => c?.accepted === true);
   if (follow) await runLeadFollowUp(db, follow, { id, silo: form.silo, contactId: contact.id, formName: form.name, fields, textConsent: consented }, deps.followUp ?? {});
