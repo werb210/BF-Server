@@ -68,6 +68,30 @@ function defaultDeps(): SummaryDeps {
   };
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Creates the call's follow-up tasks; returns how many were written (0 when nobody can own them). */
+export async function createCallTasks(query: Query, row: { transcript_id: string; contact_id: string | null; silo: string | null; staff_user_id?: string | null }, tasks: SuggestedTask[]): Promise<number> {
+  if (!tasks.length) return 0;
+  let owner = UUID_RE.test(String(row.staff_user_id ?? "")) ? String(row.staff_user_id) : null;
+  if (!owner && row.contact_id && UUID_RE.test(row.contact_id)) {
+    const r = await query(`SELECT owner_id::text AS owner_id FROM contacts WHERE id = $1::uuid`, [row.contact_id]);
+    owner = r.rows[0]?.owner_id ?? null;
+  }
+  if (!owner) return 0;
+  let n = 0;
+  for (const t of tasks) {
+    const r = await query(
+      `INSERT INTO tasks (silo, title, type, due_at, assignee_user_id, contact_id, created_by, source, source_ref_id)
+       SELECT $1, $2, $3, now() + ($4::int || ' days')::interval, $5::uuid, $6::uuid, $5::uuid, 'WORKFLOW', $7::uuid
+        WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE source = 'WORKFLOW' AND source_ref_id = $7::uuid AND title = $2 AND deleted_at IS NULL)
+       RETURNING id`,
+      [row.silo ?? "BF", t.title, t.type, Math.max(0, Math.floor(t.dueInDays || 1)), owner, row.contact_id && UUID_RE.test(row.contact_id) ? row.contact_id : null, row.transcript_id],
+    );
+    n += r.rows.length;
+  }
+  return n;
+}
+
 /** Never throws. Returns "saved", "exists" or "skipped". */
 export async function summarizeCompletedTranscript(
   conferenceId: string,
@@ -76,7 +100,7 @@ export async function summarizeCompletedTranscript(
   try {
     const { rows } = await deps.query(
       `SELECT t.id AS transcript_id, t.full_text, t.voice_intelligence_summary,
-              cf.contact_id::text AS contact_id, cf.silo
+              cf.contact_id::text AS contact_id, cf.silo, cf.created_by_user_id AS staff_user_id
          FROM conferences cf
          JOIN call_transcripts t ON t.conference_id = cf.id
         WHERE cf.id = $1::uuid AND t.status = 'completed'
@@ -106,9 +130,13 @@ export async function summarizeCompletedTranscript(
     if (deps.suggest) {
       try {
         const tasks = parseSuggestedTasks(await deps.suggest(String(row.full_text)));
+        // BF_SERVER_CALL_TASKS_AUTO_v1 (Todd 2026-12-20: "I do not want to talk about something in a call then forget it")
+        // - what was promised on the call becomes a real task for the staff member on it (else the contact's owner),
+        // straight away. Once created they are no longer offered as suggestions, so nothing is added twice.
+        const created = await createCallTasks(deps.query, row, tasks);
         await deps.query(
           `UPDATE call_transcripts SET suggested_tasks = $2::jsonb WHERE id = $1`,
-          [row.transcript_id, JSON.stringify(tasks)],
+          [row.transcript_id, JSON.stringify(created ? [] : tasks)],
         );
       } catch (err) {
         console.error(JSON.stringify({
