@@ -117,3 +117,42 @@ export async function tasksReport(q: Record<string, unknown>, ctx: Ctx) {
   );
   return { days: d, rows };
 }
+
+
+/** BF_SERVER_GOAL_PLAN_v1 (Todd 2026-12-20) - a whole year of monthly targets per person, with what was actually funded
+ *  and received each month, so Todd and Andrew can set goals a quarter or more ahead. Staff see their own row. */
+export async function goalPlan(yearRaw: unknown, ctx: Ctx) {
+  const now = new Date();
+  const y = Number(yearRaw);
+  const year = Number.isInteger(y) && y >= 2024 && y <= 2100 ? y : now.getUTCFullYear();
+  const start = `${year}-01-01`;
+  const { rows } = await pool.query(
+    `WITH months AS (SELECT generate_series($1::date, ($1::date + interval '11 months')::date, interval '1 month')::date AS month),
+     people AS (
+       SELECT u.id, ${STAFF_NAME} AS name FROM users u
+        WHERE COALESCE(u.is_active, true) = true AND u.role IN ('Admin', 'Staff')
+          AND u.id <> '00000000-0000-0000-0000-000000000001'::uuid
+          AND ($2::boolean OR u.id::text = $3)),
+     done AS (
+       SELECT a.owner_user_id AS user_id, date_trunc('month', a.funded_at)::date AS month, sum(a.requested_amount) AS funded, NULL::numeric AS commission
+         FROM applications a WHERE a.silo = 'BF' AND a.funded_at >= $1::date AND a.funded_at < ($1::date + interval '1 year') GROUP BY 1, 2
+       UNION ALL
+       SELECT a.owner_user_id, date_trunc('month', a.commission_received_at)::date, NULL, sum(a.commission_received_amount)
+         FROM applications a WHERE a.silo = 'BF' AND a.commission_received_at >= $1::date AND a.commission_received_at < ($1::date + interval '1 year') GROUP BY 1, 2)
+     SELECT p.id::text AS user_id, p.name, to_char(m.month, 'YYYY-MM') AS month, g.funding_target, g.commission_target,
+            COALESCE((SELECT sum(d.funded) FROM done d WHERE d.user_id = p.id AND d.month = m.month), 0) AS funded,
+            COALESCE((SELECT sum(d.commission) FROM done d WHERE d.user_id = p.id AND d.month = m.month), 0) AS commission
+       FROM people p CROSS JOIN months m
+       LEFT JOIN report_goals g ON g.user_id = p.id AND g.month = m.month
+      ORDER BY p.name, m.month`,
+    [start, ctx.role === "Admin", ctx.userId],
+  );
+  type PlanMonth = { month: string; fundingTarget: number | null; commissionTarget: number | null; funded: number; commission: number };
+  const people = new Map<string, { userId: string; name: string; months: PlanMonth[] }>();
+  for (const r of rows as any[]) {
+    const p = people.get(r.user_id) ?? { userId: String(r.user_id), name: String(r.name), months: [] as PlanMonth[] };
+    p.months.push({ month: r.month, fundingTarget: r.funding_target === null ? null : num(r.funding_target), commissionTarget: r.commission_target === null ? null : num(r.commission_target), funded: num(r.funded), commission: num(r.commission) });
+    people.set(r.user_id, p);
+  }
+  return { year, canEdit: ctx.role === "Admin", people: [...people.values()] };
+}

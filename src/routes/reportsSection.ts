@@ -6,6 +6,7 @@ import { safeHandler } from "../middleware/safeHandler.js";
 import { scopedRequest } from "../visibility/scopedDb.js"; // BF_SERVER_v870_CRM_DATA_MODEL - only the records this user may see (and ?team_id=)
 import { catalogFor, reportByKey, canSee, normalizeRole } from "../services/reports/catalog.js";
 import { DATA } from "../services/reports/data.js";
+import { goalPlan } from "../services/reports/data6.js"; // BF_SERVER_GOAL_PLAN_v1
 import { askReport, cleanSpec, runTable, type TableSpec } from "../services/reports/mayaReports.js"; // BF_SERVER_v930_MAYA_REPORTS
 
 const router = Router();
@@ -122,12 +123,19 @@ router.put("/goals", requireAuth, safeHandler(async (req: any, res: any) => {
   };
   const f = money(req.body?.fundingTarget), c = money(req.body?.commissionTarget);
   if (f === "bad" || c === "bad") { res.status(400).json({ error: "invalid_amount", message: "Targets must be positive numbers." }); return; }
+  // BF_SERVER_GOAL_PLAN_v1 - month: "YYYY-MM" to plan ahead (default: this month).
+  const monthRaw = String(req.body?.month ?? "").trim();
+  if (monthRaw && !/^\d{4}-(0[1-9]|1[0-2])$/.test(monthRaw)) { res.status(400).json({ error: "invalid_month", message: "Month must be YYYY-MM." }); return; }
   await pool.query(
     `INSERT INTO report_goals (user_id, month, funding_target, commission_target, updated_at)
-     VALUES ($1::uuid, date_trunc('month', now())::date, $2, $3, now())
+     VALUES ($1::uuid, COALESCE($4::date, date_trunc('month', now())::date), $2, $3, now())
      ON CONFLICT (user_id, month) DO UPDATE SET funding_target = EXCLUDED.funding_target, commission_target = EXCLUDED.commission_target, updated_at = now()`,
-    [userId, f, c],
+    [userId, f, c, monthRaw ? `${monthRaw}-01` : null],
   );
   res.json({ ok: true });
+}));
+// BF_SERVER_GOAL_PLAN_v1 - GET /api/reports/goal-plan?year=2027
+router.get("/goal-plan", requireAuth, safeHandler(async (req: any, res: any) => {
+  res.json(await goalPlan(req.query?.year, { role: normalizeRole(req.user?.role), userId: uid(req) } as any));
 }));
 export default router;
