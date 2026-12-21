@@ -29,6 +29,7 @@ process.on("uncaughtException", (err) => {
   process.exit(1);
 });
 
+import "./startup/openaiMigration.js"; // OPENAI_MODEL_MIGRATION_v1 - must stay the first import
 import "./system/errors.js";
 import { createApp } from "./app.js";
 import { initDb } from "./db/init.js";

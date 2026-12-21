@@ -3,14 +3,14 @@
 // falls back once to the legacy model so a model that is not enabled on the account never leaves
 // the phone menu silent or a voicemail untranscribed.
 export const LEGACY_TTS_MODEL = "tts-1";
-export const LEGACY_TRANSCRIBE_MODEL = "whisper-1";
+export const LEGACY_TRANSCRIBE_MODEL = "gpt-4o-mini-transcribe"; // fallback until Feb 26, 2027
 
 export function ttsModel(env: NodeJS.ProcessEnv = process.env): string {
   return String(env.OPENAI_TTS_MODEL ?? "").trim() || "gpt-4o-mini-tts";
 }
 
 export function transcribeModel(env: NodeJS.ProcessEnv = process.env): string {
-  return String(env.OPENAI_TRANSCRIBE_MODEL ?? "").trim() || "gpt-4o-mini-transcribe";
+  return String(env.OPENAI_TRANSCRIBE_MODEL ?? "").trim() || "gpt-transcribe"; // OPENAI_MODEL_MIGRATION_v1 - gpt-4o-mini-transcribe shuts down Feb 26, 2027
 }
 
 /** Runs `call` with the configured model, then once with the legacy model if that fails. */

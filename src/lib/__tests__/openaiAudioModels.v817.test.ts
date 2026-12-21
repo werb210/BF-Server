@@ -5,7 +5,7 @@ import { ttsModel, transcribeModel, withAudioModelFallback } from "../openaiAudi
 describe("v817 OpenAI audio models", () => {
   it("default to the replacements and honour the settings", () => {
     expect(ttsModel({} as any)).toBe("gpt-4o-mini-tts");
-    expect(transcribeModel({} as any)).toBe("gpt-4o-mini-transcribe");
+    expect(transcribeModel({} as any)).toBe("gpt-transcribe");
     expect(ttsModel({ OPENAI_TTS_MODEL: "tts-1-hd" } as any)).toBe("tts-1-hd");
     expect(transcribeModel({ OPENAI_TRANSCRIBE_MODEL: " whisper-1 " } as any)).toBe("whisper-1");
   });
