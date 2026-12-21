@@ -122,6 +122,6 @@ describe("reports 6-10", () => {
     const ok = await request(app).put("/api/reports/goals").send({ userId: "00000000-0000-0000-0000-000000000099", fundingTarget: 500000, commissionTarget: "" });
     expect(ok.status).toBe(200);
     const [ins] = callsMatching(queryMock, "INSERT INTO report_goals");
-    expect(ins![1]).toEqual(["00000000-0000-0000-0000-000000000099", 500000, null]);
+    expect(ins![1]).toEqual(["00000000-0000-0000-0000-000000000099", 500000, null, null]);
   });
 });
