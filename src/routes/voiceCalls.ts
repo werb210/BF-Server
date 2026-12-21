@@ -321,6 +321,9 @@ router.get("/recent-calls", auth, scopedRequest, safeHandler(async (req: any, re
                   -- BF_SERVER_RECENT_CALLS_DISPOSITION_v203
                   cl.disposition,
                   cl.twilio_call_sid AS sid
+             -- BF_SERVER_RECENT_CALLS_SPEED_v1 - take the newest 60 calls first: the phone-number match below
+             -- scans contacts once per call, and running it over every call ever logged hit the statement
+             -- timeout (2026-12-21), which left the Phone tab saying "None yet".
              FROM call_logs cl
              LEFT JOIN contacts c ON c.id = cl.crm_contact_id
              -- BF_SERVER_INBOUND_CONTACT_NAME_v1 - inbound calls carry no
@@ -348,6 +351,9 @@ router.get("/recent-calls", auth, scopedRequest, safeHandler(async (req: any, re
             -- calls to the shared line are visible to all staff.
             WHERE (cl.staff_user_id = $1
                    OR (cl.direction = 'inbound' AND cl.staff_user_id IS NULL))
+              AND cl.id IN (SELECT r.id FROM call_logs r
+                             WHERE r.staff_user_id = $1 OR (r.direction = 'inbound' AND r.staff_user_id IS NULL)
+                             ORDER BY r.created_at DESC LIMIT 60)
            UNION ALL
            -- BF_SERVER_BLOCK_v_OUTBOUND_RECENTS_UNION_v1 - outbound calls placed via
            -- the web dialer are recorded in crm_call_log; the conference/status
