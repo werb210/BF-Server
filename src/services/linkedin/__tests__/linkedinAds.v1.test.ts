@@ -90,8 +90,9 @@ function leadDb() {
       if (/SELECT max\(submitted_at\)/.test(s)) return { rows: [{ at: null }] };
       if (/FROM linkedin_lead_forms WHERE form_id/.test(s)) { const f = state.forms.get(String(p[0])); return { rows: f ? [f] : [] }; }
       if (/INSERT INTO linkedin_lead_forms/.test(s)) { state.forms.set(String(p[0]), { name: p[1], silo: "BF", questions: JSON.parse(String(p[2])), version: p[3] }); return { rows: [] }; }
-      if (/SELECT contact_id FROM linkedin_leads WHERE id/.test(s)) { const l = state.leads.get(String(p[0])); return { rows: l ? [l] : [] }; }
-      if (/INSERT INTO linkedin_leads/.test(s)) { if (!state.leads.has(String(p[0]))) state.leads.set(String(p[0]), { id: p[0], contact_id: null }); return { rows: [] }; }
+      if (/SELECT contact_id.* FROM linkedin_leads WHERE id/.test(s)) { const l = state.leads.get(String(p[0])); return { rows: l ? [l] : [] }; }
+      if (/INSERT INTO linkedin_leads/.test(s)) { if (!state.leads.has(String(p[0]))) state.leads.set(String(p[0]), { id: p[0], contact_id: null, silo: p[4], lead_type: p[11], email: p[6], bi_forwarded_at: null }); return { rows: [] }; }
+      if (/UPDATE linkedin_leads SET bi_forwarded_at/.test(s)) { state.leads.get(String(p[0])).bi_forwarded_at = "now"; return { rows: [] }; }
       if (/UPDATE linkedin_leads SET contact_id/.test(s)) { Object.assign(state.leads.get(String(p[0])), { contact_id: p[1], task_id: p[2] }); return { rows: [] }; }
       if (/FROM contacts WHERE silo = \$1 AND merged_into_id IS NULL/.test(s)) {
         const hit = state.contacts.find((c) => c.silo === p[0] && p[1] && String(c.email).toLowerCase() === p[1]);
@@ -141,6 +142,48 @@ describe("LinkedIn Lead Sync", () => {
     expect(again.added).toBe(0);
     expect(db.state.contacts).toHaveLength(1);
     expect(db.state.tasks).toHaveLength(1);
+  });
+});
+
+describe("BF_SERVER_LINKEDIN_AD_LEADS_TO_BI_v1", () => {
+  it("a Boreal Risk Management (BI) form's lead is sent to BI-Server once; a failed send is tried again next sync", async () => {
+    process.env.LINKEDIN_ADS_REFRESH_TOKEN = "rt"; process.env.LINKEDIN_ADS_ACCOUNT_ID = "5551234";
+    const db = leadDb();
+    db.state.forms.set("3162", { name: "PGI one-pager", silo: "BI", questions: questionsOf(FORM), version: "1" });
+    const http = async (url: string) => {
+      if (url.includes("oauth/v2/accessToken")) return json({ access_token: "at", expires_in: 5000 });
+      if (url.includes("/leadFormResponses")) return json({ elements: [LEAD("lead-bi")] });
+      throw new Error("unexpected " + url);
+    };
+    const sent: any[] = [];
+    let fail = true;
+    const forwardLeadToBi = async (d: any, id: string, person: any) => {
+      sent.push(person);
+      if (fail) return;
+      await d.query(`UPDATE linkedin_leads SET bi_forwarded_at = now() WHERE id = $1`, [id]);
+    };
+    const deps = { db: db as any, http: http as any, rotate: async () => null, emitCreated: () => undefined, forwardLeadToBi };
+    await syncLinkedInLeads(deps);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ email: "Jane@Acme.com", first_name: "Jane", company: "Acme Paving", form_name: "PGI one-pager" });
+    expect(db.state.contacts[0]).toMatchObject({ silo: "BI" });
+    fail = false;
+    await syncLinkedInLeads(deps); // the failed send goes again
+    await syncLinkedInLeads(deps); // and then not any more
+    expect(sent).toHaveLength(2);
+    expect(db.state.tasks).toHaveLength(1);
+  });
+  it("a BF form's lead stays in BF", async () => {
+    const db = leadDb();
+    const http = async (url: string) => {
+      if (url.includes("oauth/v2/accessToken")) return json({ access_token: "at", expires_in: 5000 });
+      if (url.includes("/leadForms/3162")) return json(FORM);
+      if (url.includes("/leadFormResponses")) return json({ elements: [LEAD("lead-bf")] });
+      throw new Error("unexpected " + url);
+    };
+    const sent: any[] = [];
+    await syncLinkedInLeads({ db: db as any, http: http as any, rotate: async () => null, emitCreated: () => undefined, forwardLeadToBi: async (_d: any, _i: string, p: any) => { sent.push(p); } });
+    expect(sent).toHaveLength(0);
   });
 });
 
