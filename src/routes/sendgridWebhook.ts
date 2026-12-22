@@ -3,6 +3,7 @@
 // flips marketing_opt_out on bounce/spam/unsubscribe (CASL suppression). Verifies
 // the ECDSA signature against SENDGRID_WEBHOOK_PUBLIC_KEY (rejects when unset). Raw body required.
 import { Router } from "express";
+import { isScannerClick } from "../flows/scannerClick.js"; // BF_SERVER_SCANNER_CLICKS_v1
 import express from "express";
 import crypto from "crypto";
 import { pool } from "../db.js";
@@ -211,6 +212,7 @@ router.post("/", safeHandler(async (req: any, res: any) => {
         [cid, "email_" + (event || "event"), JSON.stringify({
           sg_event_id: ev?.sg_event_id ?? null, email, event, ts: ev?.timestamp ?? null,
           url: clickedUrl, url_offset: ev?.url_offset ?? null,
+          ...(event === "click" && isScannerClick(ev) ? { source: "scanner" } : {}),
         })],
       );
       if (isSuppressEvent(event, ev) && (event === "unsubscribe" || event === "group_unsubscribe")) { // BF_SERVER_MARKETING_ONLY_UNSUBSCRIBES_v1
@@ -218,10 +220,11 @@ router.post("/", safeHandler(async (req: any, res: any) => {
       }
       // BF_SERVER_v786_WORKFLOW_GRAPH - email.opened / clicked / bounced / unsubscribed automation triggers.
       const automationType = SENDGRID_TRIGGERS[event];
-      if (automationType) void import("../modules/automation/automationEngine.js").then((m) => m.emitAutomationEvent(automationType, { contactId: String(cid), data: { email, url: clickedUrl } })).catch((err: any) => console.warn("[automation] emit failed", err?.message ?? String(err)));
+      if (automationType && !(event === "click" && isScannerClick(ev))) void import("../modules/automation/automationEngine.js").then((m) => m.emitAutomationEvent(automationType, { contactId: String(cid), data: { email, url: clickedUrl } })).catch((err: any) => console.warn("[automation] emit failed", err?.message ?? String(err)));
       // BF_SERVER_CRM_FLOWS_v1 - opens and clicks on email-flow emails move the person along their flow.
       const flowRef = parseFlowJobId(ev?.job_id);
-      if (flowRef && (event === "open" || event === "click")) {
+      // BF_SERVER_SCANNER_CLICKS_v1 - a mail filter's click stays on the timeline but does not move the flow.
+      if (flowRef && (event === "open" || (event === "click" && !isScannerClick(ev)))) {
         await pool.query(
           `INSERT INTO crm_flow_events (flow_id, contact_id, email_key, event_type, url, created_at)
            VALUES ($1::uuid, $2::uuid, $3, $4, $5, to_timestamp($6))`,
