@@ -370,6 +370,12 @@ router.get("/recent-calls", auth, scopedRequest, safeHandler(async (req: any, re
                               ORDER BY x.created_at DESC LIMIT 60)
               AND (ccl.twilio_call_sid IS NULL
                    OR NOT EXISTS (SELECT 1 FROM call_logs k WHERE k.twilio_call_sid = ccl.twilio_call_sid))
+              -- BF_SERVER_RECENT_CALLS_NO_DOUBLES_v1 (Dec 23) - a dialler call is logged twice: call_logs (the call's own
+              -- sid, at the start) and here (the conference sid "CF...", at the end, no number). The same call showed as two
+              -- Outgoing rows, one without a Call button. Drop this copy when call_logs has the call.
+              AND NOT EXISTS (SELECT 1 FROM recent k WHERE k.direction = 'outbound'
+                                AND (ccl.contact_id IS NULL OR k.crm_contact_id IS NULL OR k.crm_contact_id::text = ccl.contact_id::text)
+                                AND k.created_at BETWEEN ccl.created_at - make_interval(secs => COALESCE(ccl.duration_sec, 0) + 180) AND ccl.created_at + interval '60 seconds')
            UNION ALL
            -- BF_SERVER_OUTBOUND_SEEDED_OWNER_v1 - browser-dialer outbound calls are logged to
            -- call_events (event_type='call.ended') owned by the seeded-admin id (00..099).
@@ -389,6 +395,10 @@ router.get("/recent-calls", auth, scopedRequest, safeHandler(async (req: any, re
               AND (ce.twilio_call_sid IS NULL
                    OR (NOT EXISTS (SELECT 1 FROM call_logs k WHERE k.twilio_call_sid = ce.twilio_call_sid)
                        AND NOT EXISTS (SELECT 1 FROM crm_call_log k2 WHERE k2.twilio_call_sid = ce.twilio_call_sid)))
+              -- BF_SERVER_RECENT_CALLS_NO_DOUBLES_v1 - the same call's end-of-call copy (conference sid, no number).
+              AND NOT EXISTS (SELECT 1 FROM recent k WHERE k.direction = 'outbound'
+                                AND (ce.contact_id IS NULL OR k.crm_contact_id IS NULL OR k.crm_contact_id::text = ce.contact_id::text)
+                                AND k.created_at BETWEEN ce.occurred_at - make_interval(secs => COALESCE(ce.duration_seconds, 0) + 180) AND ce.occurred_at + interval '60 seconds')
          ) merged
         ORDER BY created_at DESC
         LIMIT 50`,
