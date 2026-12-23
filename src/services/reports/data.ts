@@ -49,7 +49,7 @@ export async function lenderScorecard(windowDays: unknown) {
        FROM s
        LEFT JOIN o ON o.lender_id = s.lender_id AND o.application_id = s.application_id
        LEFT JOIN applications a ON a.id::text = s.application_id
-      GROUP BY s.lender_id, s.lender ORDER BY sent DESC LIMIT 100`, [d]);
+      GROUP BY s.lender_id, s.lender ORDER BY (s.lender_id = 'removed'), sent DESC LIMIT 100`, [d]); // BF_SERVER_SCORECARD_REMOVED_LAST_v1
   return { days: d, lenders: rows };
 }
 

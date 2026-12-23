@@ -70,6 +70,6 @@ describe("sequence audience segments", () => {
     const r = await get("/api/marketing/sms/segments");
     expect(r.status).toBe(200);
     const sqls = callsMatching(queryMock, CONTACT_QUERIES).map((c) => String(c[0]));
-    expect(sqls.filter((s) => s.includes(SMS_ELIGIBLE_SQL))).toHaveLength(2);
+    expect(sqls.filter((s) => s.includes(SMS_ELIGIBLE_SQL))).toHaveLength(3) // BF_SERVER_SMS_ALL_COUNT_EXACT_v1 - the exact send count is the third;
   });
 });

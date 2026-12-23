@@ -779,8 +779,21 @@ router.get("/job-queue", requireAuth, wrap(async (_req, res) => {
       LIMIT 50`
   );
 
+  // BF_SERVER_JOB_QUEUE_FAILED_LIST_v1 (Dec 23) - "failed, 4, max attempts 4032" said nothing: list each failed job
+  // with its business and reason (a lender package that waited 14 days for a signature that never came).
+  const failed = await runQuery(
+    `SELECT j.id, j.type, j.error, COALESCE(j.attempts, 0)::text AS attempts, j.created_at, j.updated_at,
+            COALESCE(NULLIF(TRIM(a.business_legal_name), ''), NULLIF(TRIM(a.name), '')) AS business
+       FROM job_queue j
+       LEFT JOIN applications a ON a.id::text = j.payload->>'applicationId'
+      WHERE j.status = 'failed'
+      ORDER BY j.updated_at DESC NULLS LAST
+      LIMIT 50`
+  );
+
   res.json(ok({
     summary: summary.rows,
+    failed: failed.rows,
     claimableNow: claimable.rows,
     stuckOverAnHour: stuck.rows,
     stuck: stuck.rows, // BF_SERVER_JOB_QUEUE_STUCK_v707 - the portal reads "stuck"
