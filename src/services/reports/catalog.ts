@@ -81,6 +81,11 @@ export const REPORTS: ReportDef[] = [
   { key: "ks_dash_watchlist", title: "Shared fraud watchlist", silo: "KS", group: "operations", size: "half", source: "dashboard", description: "Licensees sharing, files and entries." },
   { key: "ks_dash_pgi", title: "PGI referral sources", silo: "KS", group: "operations", size: "half", source: "dashboard", description: "Every live licensee linked to Boreal Risk Management." },
   { key: "ks_dash_flows", title: "Email flows", silo: "KS", group: "marketing", size: "full", source: "dashboard", description: "People in each Keystone email flow, emailed, opened and clicked." },
+  // BF_SERVER_BI_MARKETING_REPORTS_v1 (Todd 2026-12-23) - Boreal Risk Management marketing reports, read from BI-Server.
+  { key: "bi_mkt_linkedin", title: "LinkedIn outreach", silo: "BI", group: "marketing", size: "full", source: "portal", description: "Invites sent, accepted, messages and replies, by person and by sequence." },
+  { key: "bi_mkt_email", title: "Email campaigns", silo: "BI", group: "marketing", size: "full", source: "portal", description: "Each campaign sent: recipients, opens, clicks, bounces and unsubscribes." },
+  { key: "bi_mkt_funnel", title: "Outreach funnel", silo: "BI", group: "marketing", size: "full", source: "portal", description: "Emailed to opened, replied, answered, call, demo and signed up, with PGI register entries." },
+  { key: "bi_mkt_lenders", title: "Lender engagement", silo: "BI", group: "marketing", size: "full", source: "portal", description: "The lenders whose people opened, clicked or replied most." },
   { key: "bi_dashboard", title: "Insurance pipeline", silo: "BI", group: "operations", size: "full", source: "portal", description: "Boreal Risk Management open pipeline and what needs attention." },
   // BF_SERVER_v819_MOBILE_REPORT - the client app usage report (Marketing > Mobile apps) as a Dashboard card;
   // the duplicate ads_story / ads_dropoff entries that listed both reports twice are removed.

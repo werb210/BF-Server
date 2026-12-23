@@ -50,10 +50,21 @@ router.get("/", safeHandler(async (_req, res) => {
         WHERE u.role = 'Referrer'
           -- BF_SERVER_REFERRER_CRM_CONTACT_v1 - exclude the canonical client-submission system user.
           AND u.id <> '00000000-0000-0000-0000-000000000001'::uuid
+          AND COALESCE(u.referrer_status, '') <> 'archived' -- BF_SERVER_REFERRER_ARCHIVE_v1
         ORDER BY u.created_at DESC NULLS LAST`,
     )
     .catch((err: any) => { console.warn("[silent-query] routes/adminReferrers.ts", { message: err?.message }); return { rows: [] as any[] }; });
   res.json({ referrers: r.rows ?? [] });
+}));
+
+// BF_SERVER_REFERRER_ARCHIVE_v1 (Todd 2026-12-23) - ADMIN ONLY. Removes a test referrer ("Gloria - test") from the list and
+// stops its sign-in. Nothing is deleted: its referrals and history stay, so the records are kept.
+router.post("/:id/archive", requireAuthorization({ roles: [ROLES.ADMIN] }), safeHandler(async (req, res) => {
+  const id = String(req.params.id);
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return res.status(404).json({ ok: false, error: "not_found" });
+  const r = await pool.query(`UPDATE users SET referrer_status = 'archived', updated_at = now() WHERE id = $1::uuid AND role = 'Referrer' RETURNING id`, [id]);
+  if (!r.rowCount) return res.status(404).json({ ok: false, error: "not_found" });
+  res.json({ ok: true, archived: true });
 }));
 
 // BF_SERVER_REFERRER_PAYOUT_v1
