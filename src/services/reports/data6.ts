@@ -36,7 +36,10 @@ export const PRODUCT_LABEL_SQL = (col: string) => `CASE
     WHEN lower(regexp_replace(${col}, '[_-]+', ' ', 'g')) IN ('term', 'term loan', 'term loans') THEN 'Term loan'
     WHEN lower(regexp_replace(${col}, '[_-]+', ' ', 'g')) IN ('loc', 'line of credit', 'lines of credit') THEN 'Line of credit'
     WHEN lower(regexp_replace(${col}, '[_-]+', ' ', 'g')) IN ('mca', 'merchant cash advance') THEN 'Merchant cash advance'
-    WHEN lower(regexp_replace(${col}, '[_-]+', ' ', 'g')) IN ('sba', 'sba / government', 'government', 'sba loan') THEN 'SBA / Government'
+    WHEN lower(regexp_replace(${col}, '[_-]+', ' ', 'g')) IN ('sba', 'sba / government', 'sba government', 'government', 'sba loan') THEN 'SBA / Government'
+    WHEN lower(regexp_replace(${col}, '[_-]+', ' ', 'g')) IN ('standard', 'unknown', 'not sure') THEN 'Not chosen' -- BF_SERVER_PRODUCT_LABELS_v2 (Dec 23): "Standard" is the wizard's default, not a product
+    WHEN lower(regexp_replace(${col}, '[_-]+', ' ', 'g')) IN ('po', 'purchase order', 'purchase order finance') THEN 'Purchase order finance'
+    WHEN lower(regexp_replace(${col}, '[_-]+', ' ', 'g')) IN ('media', 'media funding') THEN 'Media'
     WHEN lower(regexp_replace(${col}, '[_-]+', ' ', 'g')) IN ('abl', 'asset based lending', 'asset based') THEN 'Asset based lending'
     ELSE initcap(lower(regexp_replace(btrim(${col}), '[_-]+', ' ', 'g'))) END`;
 

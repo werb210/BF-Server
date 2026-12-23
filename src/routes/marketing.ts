@@ -1024,7 +1024,10 @@ router.get("/sms/segments", safeHandler(async (req: any, res: any) => {
   const withMobile = await pool.query<{ n: number }>(
     `SELECT count(*)::int AS n FROM contacts c
       WHERE c.silo = $1 AND COALESCE(c.phone,'') <> '' AND (c.line_type IS NULL OR c.line_type = 'mobile')`, [silo]);
-  const eligible = all.rows[0]?.n ?? 0;
+  // BF_SERVER_SMS_ALL_COUNT_EXACT_v1 (Dec 23) - "Everyone you can text (6454)" while the button said "Send to 206":
+  // the label counted consent only, the send also needs a Canadian mobile and one text per phone. Use the send's count.
+  const consented = all.rows[0]?.n ?? 0;
+  const eligible = await countSmsRecipients(pool, silo, null).catch((e: unknown) => { console.error("[marketing.sms.segments] exact_count_failed", (e as Error)?.message); return consented; });
   const mobiles = withMobile.rows[0]?.n ?? 0;
   respondOk(res, {
     configured: smsMarketingConfigured(),

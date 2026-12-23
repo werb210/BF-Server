@@ -164,6 +164,18 @@ router.post("/posts/:id/reshare", canPost, needCrypto, safeHandler(async (req: a
   res.status(201).json({ ok: true, post: await publishPost(pool as any, post.id) });
 }));
 
+// BF_SERVER_SOCIAL_RETRY_v1 (Dec 23) - a post that did not go out ("The picture could not be downloaded") can be sent
+// again as it is. Only a post with no account it reached.
+router.post("/posts/:id/retry", canPost, needCrypto, safeHandler(async (req: any, res: any) => {
+  const silo = resolveSiloFromRequest(req);
+  const id = String(req.params.id);
+  if (!UUID.test(id)) return res.status(404).json({ ok: false, error: "not_found" });
+  const row = (await pool.query(`SELECT results FROM social_posts WHERE id = $1::uuid AND silo = $2`, [id, silo])).rows[0];
+  if (!row) return res.status(404).json({ ok: false, error: "not_found" });
+  if (Object.values(row.results ?? {}).some((r: any) => r?.ok)) return res.status(400).json({ ok: false, error: "already_posted", message: "This post already went out on at least one account." });
+  res.json({ ok: true, post: await publishPost(pool as any, id) });
+}));
+
 // BF_SERVER_v951_SOCIAL_LINK_PREVIEW - the linked article's picture and headline, so a post about an article does not
 // need a picture uploaded by hand. Admin / Marketing only; the address is fetched through the private-address guard.
 router.get("/link-preview", canPost, safeHandler(async (req: any, res: any) => {

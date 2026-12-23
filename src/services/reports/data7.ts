@@ -64,9 +64,15 @@ export async function websitePages(q: Record<string, unknown>) {
   const base = `FROM visitor_sessions v WHERE v.first_seen_at >= now() - ($1 || ' days')::interval`;
   const applied = `EXISTS (SELECT 1 FROM applications a WHERE v.contact_id IS NOT NULL AND a.contact_id::text = v.contact_id AND a.silo = 'BF' AND a.created_at >= v.first_seen_at)`;
   const pages = (await pool.query(
-    `SELECT COALESCE(NULLIF(split_part(split_part(v.landing_page, '?', 1), '#', 1), ''), '(unknown)') AS label,
-            count(*)::int AS visits, count(*) FILTER (WHERE ${applied})::int AS applications
-       ${base} GROUP BY 1 ORDER BY 2 DESC LIMIT 15`, [d])).rows;
+    // BF_SERVER_LANDING_PAGE_FALLBACK_v1 (Dec 23) - "(unknown)" topped the list with 2,311 visits. A visit with no landing page
+    // now takes its first page view; a visit with no page at all (mostly bots) is left out of this list.
+    `SELECT label, count(*)::int AS visits, count(*) FILTER (WHERE app)::int AS applications FROM (
+       SELECT COALESCE(NULLIF(split_part(split_part(v.landing_page, '?', 1), '#', 1), ''),
+                       NULLIF(split_part(split_part((SELECT e.path FROM visitor_events e WHERE e.session_id = v.session_id AND e.path IS NOT NULL AND e.path <> ''
+                                                     ORDER BY e.occurred_at LIMIT 1), '?', 1), '#', 1), '')) AS label,
+              ${applied} AS app
+         ${base}) x
+      WHERE label IS NOT NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 15`, [d])).rows;
   const devices = (await pool.query(
     `SELECT CASE WHEN v.user_agent ILIKE '%ipad%' OR v.user_agent ILIKE '%tablet%' THEN 'Tablet'
                  WHEN v.user_agent ILIKE '%mobi%' OR v.user_agent ILIKE '%iphone%' OR v.user_agent ILIKE '%android%' THEN 'Phone'

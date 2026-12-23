@@ -1,6 +1,6 @@
 // BF_SERVER_v856_CRM_UNIFY - possible duplicates, the same rules in every silo.
-//   contacts:  same email (case and spaces ignored), same phone (last 10 digits), exactly the same full name (any
-//              company), or a similar name AND the same company. Placeholder names ("Unknown (application started)")
+//   contacts:  same email (case and spaces ignored), same phone (last 10 digits), exactly the same full name (same
+//              company, or one has none), or a similar name AND the same company. Placeholder names ("Unknown (application started)")
 //              never match on name, but do match on phone / email - and the real record is suggested as the survivor.
 //   companies: the same name once legal suffixes and punctuation are ignored, one name the start of the other
 //              ("Big Broker" / "Big Brokerage"), the same website domain, the same phone (last 10 digits) or email.
@@ -72,7 +72,8 @@ const CONTACT_MATCH_SQL = `
      AND right(regexp_replace(coalesce(c.phone, ''), '[^0-9]', '', 'g'), 10) = right(regexp_replace(coalesce(me.phone, ''), '[^0-9]', '', 'g'), 10)
      AND NOT ${PHONE_SHARED_SQL("right(regexp_replace(coalesce(me.phone, ''), '[^0-9]', '', 'g'), 10)", "$2")}
      AND ${PHONE_NAMES_AGREE_SQL("c.name", "me.name")}) AS m_phone,
-  ${SAME_NAME_SQL("c.name", "me.name")} AS m_same_name,
+  -- BF_SERVER_DUP_SAME_NAME_SAME_FIRM_v1 (Dec 23): two people with one name at two different firms are not one person.
+  (${SAME_NAME_SQL("c.name", "me.name")} AND (c.company_id IS NULL OR me.company_id IS NULL OR c.company_id = me.company_id)) AS m_same_name,
   (c.company_id IS NOT NULL AND c.company_id = me.company_id
      AND bf_same_person_name(c.name, me.name)
      AND NOT ${PLACEHOLDER_SQL("c.name")} AND NOT ${PLACEHOLDER_SQL("me.name")}) AS m_name,
@@ -200,7 +201,8 @@ export async function duplicateGroups(db: Q, silo: string, entity: "contact" | "
                 (x.em <> '' AND x.em = y.em) AS m_email,
                 (x.p10 IS NOT NULL AND x.p10 = y.p10 AND x.p10 NOT IN (SELECT p10 FROM shared)
                   AND (x.nm IS NULL OR y.nm IS NULL OR bf_same_person_name(x.name, y.name))) AS m_phone,
-                (x.nm IS NOT NULL AND x.nm = y.nm) AS m_same_name,
+                (x.nm IS NOT NULL AND x.nm = y.nm
+                  AND (x.company_id IS NULL OR y.company_id IS NULL OR x.company_id = y.company_id)) AS m_same_name,
                 (x.company_id IS NOT NULL AND x.company_id = y.company_id AND bf_same_person_name(x.name, y.name)
                   AND x.nm IS NOT NULL AND y.nm IS NOT NULL) AS m_name
            FROM pairs p JOIN base x ON x.id = p.a JOIN base y ON y.id = p.b

@@ -47,7 +47,13 @@ export function evaluateDocumentTamper(i: TamperInput): CheckResult {
         ? { code: "incremental_saves", severity: "amber", text: `The file was saved ${i.meta.incrementalSaves} times. A statement straight from the bank is saved once.` }
         : { code: "incremental_saves", severity: "info", text: `The file was saved ${i.meta.incrementalSaves} times.` });
     }
-    if (i.meta.createdAt != null && i.meta.modifiedAt != null && i.meta.modifiedAt - i.meta.createdAt > 60_000) {
+    // BF_SERVER_TAMPER_OLD_CREATED_DATE_v1 (Dec 23) - three accountant PDFs each said "last changed about 7 years after
+    // it was created": the export software stamps an old template date. A gap over a year is that, not an edit.
+    const YEAR = 365 * 24 * 3600_000;
+    if (i.meta.createdAt != null && i.meta.modifiedAt != null && i.meta.modifiedAt - i.meta.createdAt > YEAR) {
+      const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+      reasons.push({ code: "old_created_date", severity: "info", text: `The PDF carries an old creation date (${day(i.meta.createdAt)}) and was last saved ${day(i.meta.modifiedAt)}. Accounting and export software often keeps a template's date; this alone is not a sign of editing.` });
+    } else if (i.meta.createdAt != null && i.meta.modifiedAt != null && i.meta.modifiedAt - i.meta.createdAt > 60_000) {
       // BF_SERVER_v885_FRAUD_TEXT - the gap in words, from the dates stored inside the PDF.
       const gap = humanDuration(i.meta.modifiedAt - i.meta.createdAt);
       const text = `The file was last changed ${gap} after it was created (dates stored in the PDF).`;

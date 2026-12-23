@@ -298,7 +298,27 @@ router.get("/recent-calls", auth, scopedRequest, safeHandler(async (req: any, re
       // BF_SERVER_v831_DIALER_POLISH - call_sid: the row's "Call summary" in the dialler needs it, and the outer list
       // dropped it, so the summary never loaded. status 'missed': an incoming call nobody answered (no answering leg was
       // recorded, which v829 started doing) - these all showed as plain "Incoming".
-      `SELECT id, direction, status, duration_seconds, created_at, phone_number, contact_id, contact_name, disposition, sid AS call_sid
+      // BF_SERVER_RECENT_CALLS_FAST_v2 (Dec 23) - the Phone tab took 10 s and came back empty (statement timeout): the
+      // caller-name match ran a regex over every contact once per call. Now: newest 60 calls first, each contact's
+      // phone digits worked out once, and the other two branches look at their newest 60 rows only.
+      `WITH recent AS (
+         SELECT cl.* FROM call_logs cl
+          WHERE cl.staff_user_id = $1 OR (cl.direction = 'inbound' AND cl.staff_user_id IS NULL)
+          ORDER BY cl.created_at DESC LIMIT 60
+       ), nums AS (
+         SELECT DISTINCT right(regexp_replace(phone_number, '[^0-9]', '', 'g'), 10) AS d FROM recent
+          WHERE length(regexp_replace(COALESCE(phone_number, ''), '[^0-9]', '', 'g')) >= 10
+       ), cphones AS (
+         SELECT c9.id, c9.name, c9.updated_at, right(regexp_replace(c9.phone, '[^0-9]', '', 'g'), 10) AS d
+           FROM contacts c9 WHERE length(regexp_replace(COALESCE(c9.phone, ''), '[^0-9]', '', 'g')) >= 10
+         UNION ALL
+         SELECT c9.id, c9.name, c9.updated_at, right(regexp_replace(c9.secondary_phone, '[^0-9]', '', 'g'), 10) AS d
+           FROM contacts c9 WHERE length(regexp_replace(COALESCE(c9.secondary_phone, ''), '[^0-9]', '', 'g')) >= 10
+       ), pmatch AS (
+         SELECT DISTINCT ON (p.d) p.d, p.name FROM cphones p WHERE p.d IN (SELECT d FROM nums)
+          ORDER BY p.d, p.updated_at DESC NULLS LAST, p.id
+       )
+       SELECT id, direction, status, duration_seconds, created_at, phone_number, contact_id, contact_name, disposition, sid AS call_sid
          FROM (
            SELECT cl.id::text AS id, cl.direction,
                   CASE WHEN cl.direction = 'inbound' AND cl.answered_leg_sid IS NULL AND cl.staff_user_id IS NULL
@@ -324,36 +344,11 @@ router.get("/recent-calls", auth, scopedRequest, safeHandler(async (req: any, re
              -- BF_SERVER_RECENT_CALLS_SPEED_v1 - take the newest 60 calls first: the phone-number match below
              -- scans contacts once per call, and running it over every call ever logged hit the statement
              -- timeout (2026-12-21), which left the Phone tab saying "None yet".
-             FROM call_logs cl
+             FROM recent cl
              LEFT JOIN contacts c ON c.id = cl.crm_contact_id
-             -- BF_SERVER_INBOUND_CONTACT_NAME_v1 - inbound calls carry no
-             -- crm_contact_id (nobody links a ringing number to a contact), so
-             -- the Phone tab showed raw numbers for Incoming while Outgoing
-             -- showed names. Fall back to matching the caller's number against
-             -- CRM contacts on the last 10 digits, format-insensitively.
-             LEFT JOIN LATERAL (
-               SELECT c9.name
-                 FROM contacts c9
-                WHERE length(regexp_replace(COALESCE(cl.phone_number, ''), '[^0-9]', '', 'g')) >= 10
-                  AND (
-                    right(regexp_replace(COALESCE(c9.phone, ''), '[^0-9]', '', 'g'), 10)
-                      = right(regexp_replace(cl.phone_number, '[^0-9]', '', 'g'), 10)
-                    OR right(regexp_replace(COALESCE(c9.secondary_phone, ''), '[^0-9]', '', 'g'), 10)
-                      = right(regexp_replace(cl.phone_number, '[^0-9]', '', 'g'), 10)
-                  )
-                  AND length(regexp_replace(COALESCE(c9.phone, c9.secondary_phone, ''), '[^0-9]', '', 'g')) >= 10
-                ORDER BY c9.updated_at DESC NULLS LAST, c9.id
-                LIMIT 1
-             ) pc ON true
-            -- BF_SERVER_INBOUND_RECENTS_v1 - inbound PSTN calls are logged with
-            -- staff_user_id = NULL (nobody owns a call to the main line until it is
-            -- answered), so this filter silently hid EVERY incoming call. Inbound
-            -- calls to the shared line are visible to all staff.
-            WHERE (cl.staff_user_id = $1
-                   OR (cl.direction = 'inbound' AND cl.staff_user_id IS NULL))
-              AND cl.id IN (SELECT r.id FROM call_logs r
-                             WHERE r.staff_user_id = $1 OR (r.direction = 'inbound' AND r.staff_user_id IS NULL)
-                             ORDER BY r.created_at DESC LIMIT 60)
+             -- BF_SERVER_INBOUND_CONTACT_NAME_v1 - inbound calls carry no crm_contact_id; match the caller's number
+             -- to CRM contacts on the last 10 digits (BF_SERVER_INBOUND_RECENTS_v1: shared-line inbound calls show to all).
+             LEFT JOIN pmatch pc ON pc.d = right(regexp_replace(COALESCE(cl.phone_number, ''), '[^0-9]', '', 'g'), 10)
            UNION ALL
            -- BF_SERVER_BLOCK_v_OUTBOUND_RECENTS_UNION_v1 - outbound calls placed via
            -- the web dialer are recorded in crm_call_log; the conference/status
@@ -370,11 +365,11 @@ router.get("/recent-calls", auth, scopedRequest, safeHandler(async (req: any, re
             -- BF_SERVER_OUTBOUND_SEEDED_OWNER_v1 - the browser dialer stamps outbound calls
             -- with the seeded-admin id (00..099) instead of the real caller, so a per-user
             -- filter hid them. Surface those too (mirrors the shared inbound line).
-            WHERE (ccl.owner_id = $1 OR ccl.owner_id = '00000000-0000-0000-0000-000000000099')
-              AND ccl.direction = 'outbound'
+            WHERE ccl.id IN (SELECT x.id FROM crm_call_log x
+                              WHERE (x.owner_id = $1 OR x.owner_id = '00000000-0000-0000-0000-000000000099') AND x.direction = 'outbound'
+                              ORDER BY x.created_at DESC LIMIT 60)
               AND (ccl.twilio_call_sid IS NULL
-                   OR ccl.twilio_call_sid NOT IN (
-                     SELECT twilio_call_sid FROM call_logs WHERE twilio_call_sid IS NOT NULL))
+                   OR NOT EXISTS (SELECT 1 FROM call_logs k WHERE k.twilio_call_sid = ccl.twilio_call_sid))
            UNION ALL
            -- BF_SERVER_OUTBOUND_SEEDED_OWNER_v1 - browser-dialer outbound calls are logged to
            -- call_events (event_type='call.ended') owned by the seeded-admin id (00..099).
@@ -387,13 +382,13 @@ router.get("/recent-calls", auth, scopedRequest, safeHandler(async (req: any, re
                   ce.twilio_call_sid AS sid
              FROM call_events ce
              LEFT JOIN contacts c3 ON c3.id = ce.contact_id
-            WHERE (ce.user_id = $1 OR ce.user_id = '00000000-0000-0000-0000-000000000099')
-              AND ce.direction = 'outbound'
-              AND ce.event_type = 'call.ended'
+            WHERE ce.id IN (SELECT y.id FROM call_events y
+                             WHERE (y.user_id = $1 OR y.user_id = '00000000-0000-0000-0000-000000000099')
+                               AND y.direction = 'outbound' AND y.event_type = 'call.ended'
+                             ORDER BY y.occurred_at DESC LIMIT 60)
               AND (ce.twilio_call_sid IS NULL
-                   OR ce.twilio_call_sid NOT IN (
-                     SELECT twilio_call_sid FROM call_logs WHERE twilio_call_sid IS NOT NULL
-                     UNION SELECT twilio_call_sid FROM crm_call_log WHERE twilio_call_sid IS NOT NULL))
+                   OR (NOT EXISTS (SELECT 1 FROM call_logs k WHERE k.twilio_call_sid = ce.twilio_call_sid)
+                       AND NOT EXISTS (SELECT 1 FROM crm_call_log k2 WHERE k2.twilio_call_sid = ce.twilio_call_sid)))
          ) merged
         ORDER BY created_at DESC
         LIMIT 50`,
