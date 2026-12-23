@@ -42,6 +42,51 @@ async function timeline(db: Db, contactId: string, type: string, payload: Record
     .catch((err: unknown) => console.warn("[flows] timeline write failed", { message: (err as Error)?.message }));
 }
 
+/** BF_SERVER_REPLIES_PAGED_v1 - per mailbox, the time of the last successful read. */
+const readUpTo = new Map<string, number>();
+export function _resetReplyCursor(): void { readUpTo.clear(); }
+
+/** BF_SERVER_AUTO_REPLY_RETURN_PAUSE_v1 - the return date in an out-of-office ("back on January 4th", "until 01/04/2027"). */
+const MONTHS: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11 };
+export function returnDate(text: string, now: Date): Date | null {
+  const t = text.replace(/\s+/g, " ");
+  if (!/(back|return(ing)?|returns|in the office|out of (the )?office|away|until|through|thru|till)\b/i.test(t)) return null;
+  const pick = (y: number | null, m: number, d: number): Date | null => {
+    if (m < 0 || m > 11 || d < 1 || d > 31) return null;
+    let year = y ?? now.getUTCFullYear();
+    if (year < 100) year += 2000;
+    let dt = new Date(Date.UTC(year, m, d, 15, 0, 0));
+    if (y == null && dt.getTime() < now.getTime() - 3 * 86_400_000) dt = new Date(Date.UTC(year + 1, m, d, 15, 0, 0));
+    return dt;
+  };
+  const after = t.match(/(?:back|return(?:ing)?|returns|until|through|thru|till|in the office)[^.]{0,40}?/i);
+  const scope = after ? t.slice(after.index ?? 0) : t;
+  const named = scope.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?/i);
+  if (named) { const k = named[1]!.toLowerCase(); return pick(named[3] ? Number(named[3]) : null, MONTHS[k.startsWith("sept") ? "sept" : k.slice(0, 3)]!, Number(named[2])); }
+  const dayFirst = scope.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.?(?:,?\s+(\d{4}))?/i);
+  if (dayFirst) return pick(dayFirst[3] ? Number(dayFirst[3]) : null, MONTHS[dayFirst[2]!.toLowerCase().slice(0, 3)]!, Number(dayFirst[1]));
+  const numeric = scope.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/);
+  if (numeric) return pick(numeric[3] ? Number(numeric[3]) : null, Number(numeric[1]) - 1, Number(numeric[2]));
+  return null;
+}
+/** The next weekday after they are back, 9 am Alberta (15:00 UTC in winter). */
+export function resumeAt(back: Date): Date {
+  const d = new Date(back.getTime() + 86_400_000);
+  while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() + 1);
+  d.setUTCHours(15, 0, 0, 0);
+  return d;
+}
+export async function pauseAddress(db: Db, email: string, until: Date): Promise<number> {
+  const r = await db.query(
+    `UPDATE crm_flow_members SET next_at = $2, updated_at = now()
+      WHERE lower(email) = lower($1) AND status = 'active' AND next_key IS NOT NULL AND next_at < $2 RETURNING contact_id`, [email, until]);
+  const when = until.toLocaleDateString("en-CA", { timeZone: "America/Regina", year: "numeric", month: "short", day: "numeric" });
+  for (const id of [...new Set(r.rows.map((x: any) => x.contact_id).filter(Boolean))]) {
+    await timeline(db, id as string, "flow_paused", { body: `Out of office: their flow emails are paused until ${when}.` });
+  }
+  return r.rows.length;
+}
+
 /** A reply to the flow's reply-to mailbox stops that person's flow. */
 export async function stopRepliedMembers(db: Db, deps: FlowDeps, now: Date): Promise<number> {
   if (!deps.replies) return 0;
@@ -62,12 +107,22 @@ export async function stopRepliedMembers(db: Db, deps: FlowDeps, now: Date): Pro
     [fallbackFrom],
   );
   for (const b of boxes.rows) {
-    const since = new Date(Math.max(new Date(b.since).getTime(), now.getTime() - 14 * 86_400_000));
+    // BF_SERVER_REPLIES_PAGED_v1 - after the first full read, each pass reads only what arrived since the last one (with
+    // 15 minutes of overlap); the first pass after a restart reads the whole 14 days, every page.
+    const seen = readUpTo.get(b.mailbox) ?? 0;
+    const since = new Date(Math.max(new Date(b.since).getTime(), now.getTime() - 14 * 86_400_000, seen - 15 * 60_000));
     let res;
     try { res = await deps.replies(b.mailbox, since); }
     catch (err) { console.warn("[flows] replies read failed", { mailbox: b.mailbox, message: (err as Error)?.message }); continue; }
+    if (res.connected) readUpTo.set(b.mailbox, now.getTime());
     for (const rep of res.replies) {
       if (rep.auto_reply) await addCrmReferrals(db, rep);
+      // BF_SERVER_AUTO_REPLY_RETURN_PAUSE_v1 (BI parity) - an out-of-office with a return date pauses that person's flow
+      // emails until the next weekday morning after they are back.
+      if (rep.auto_reply && !rep.left) {
+        const back = returnDate(`${rep.subject ?? ""} ${rep.snippet ?? ""}`, now);
+        if (back && back.getTime() > now.getTime() && back.getTime() < now.getTime() + 120 * 86_400_000) await pauseAddress(db, rep.from, resumeAt(back));
+      }
       // An out-of-office is not an answer: the person is only away, so their emails carry on. A real reply, or an automatic
       // one saying they have left, stops them.
       if (rep.auto_reply && !rep.left) continue;
@@ -125,6 +180,26 @@ export async function addCrmReferrals(db: Db, rep: MailboxReply): Promise<number
       `INSERT INTO contacts (id, name, first_name, last_name, email, company_id, company_name, address_country, tags, silo, role, status)
        VALUES (gen_random_uuid(), $1, $2, $3, $4, $5::uuid, $6, $7, $8::text[], $9, 'other', 'prospect') RETURNING id`,
       [name, first || null, rest.join(" ") || null, email, src.company_id, src.company_name, src.address_country, tags, src.silo]);
+    added += ins.rowCount ?? 0;
+  }
+  // BF_SERVER_AUTO_REPLY_PHONE_ONLY_v2 (BI parity) - a colleague named with only a phone number ("please contact Xipatli
+  // Ramirez ... at 713-400-6927") becomes a contact to call at the same company: no email, so no flow emails.
+  for (const ref of (rep.phone_only ?? []).slice(0, 3)) {
+    const name = String(ref.name ?? "").trim();
+    const phone = String(ref.phone ?? "").trim();
+    if (!name || !phone) continue;
+    const exists = await db.query(
+      `SELECT 1 FROM contacts WHERE silo = $1 AND merged_into_id IS NULL
+          AND (regexp_replace(coalesce(phone, ''), '\\D', '', 'g') = regexp_replace($2, '\\D', '', 'g')
+               OR (lower(btrim(coalesce(company_name, ''))) = lower(btrim($3)) AND lower(btrim(name)) = lower(btrim($4)))) LIMIT 1`,
+      [src.silo, phone, src.company_name ?? "", name]);
+    if (exists.rowCount) continue;
+    const [first, ...rest] = name.split(/\s+/);
+    const tags = Array.from(new Set([...(src.tags ?? []), "referred by auto-reply"]));
+    const ins = await db.query(
+      `INSERT INTO contacts (id, name, first_name, last_name, phone, company_id, company_name, address_country, tags, silo, role, status)
+       VALUES (gen_random_uuid(), $1, $2, $3, $4, $5::uuid, $6, $7, $8::text[], $9, 'other', 'prospect') RETURNING id`,
+      [name, first || null, rest.join(" ") || null, phone, src.company_id, src.company_name, src.address_country, tags, src.silo]);
     added += ins.rowCount ?? 0;
   }
   const stillActive = rep.left && !added ? (await db.query(`SELECT 1 FROM crm_flow_members WHERE lower(email) = $1 AND status IN ('active', 'queued') LIMIT 1`, [rep.from])).rowCount : 0;
