@@ -102,10 +102,20 @@ export async function mailboxReplies(mailbox: string, since: Date): Promise<{ co
   const orderby = encodeURIComponent("receivedDateTime asc");
   // BF_SERVER_REPLIES_ALL_FOLDERS_v1 - every folder (a reply already filed or deleted still counts), and auto-replies are
   // read for "has left" and the colleagues they name.
-  const resp = await graph.fetch(`${base}/messages?$select=${select}&$filter=${filter}&$orderby=${orderby}&$top=500`,
-    { headers: { Prefer: 'outlook.body-content-type="text"' } });
-  if (!resp.ok) throw new Error(`graph_${resp.status}`);
-  const data = (await resp.json()) as { value?: Array<{ from?: { emailAddress?: { address?: string } }; receivedDateTime?: string; subject?: string; body?: { content?: string } }> };
+  // BF_SERVER_REPLIES_PAGED_v1 (Todd 2026-12-23) - only the first 500 messages after `since` were ever read, oldest first,
+  // so in a busy mailbox (14 days of Todd's mail is well over 500) today's replies and out-of-offices were never seen:
+  // their colleagues weren't added and their flows weren't stopped. Follow Graph's next-page link (up to 20 pages).
+  type GMsg = { from?: { emailAddress?: { address?: string } }; receivedDateTime?: string; subject?: string; body?: { content?: string } };
+  const data: { value: GMsg[] } = { value: [] };
+  let url: string | null = `${base}/messages?$select=${select}&$filter=${filter}&$orderby=${orderby}&$top=500`;
+  for (let page = 0; url && page < 20; page += 1) {
+    const resp = await graph.fetch(url, { headers: { Prefer: 'outlook.body-content-type="text"' } });
+    if (!resp.ok) throw new Error(`graph_${resp.status}`);
+    const j = (await resp.json()) as { value?: GMsg[]; "@odata.nextLink"?: string };
+    data.value.push(...(j.value ?? []));
+    const next = j["@odata.nextLink"];
+    url = next ? next.replace(/^https:\/\/graph\.microsoft\.com\/v1\.0/i, "") : null;
+  }
   const { parseAutoReply } = await import("../services/email/autoReplyReferrals.js");
   const replies = (data.value ?? [])
     .map((x) => {

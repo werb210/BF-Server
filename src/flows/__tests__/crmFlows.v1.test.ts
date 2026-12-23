@@ -141,3 +141,57 @@ describe("CRM flows", () => {
     expect(ins[1][8]).toBe("KS");
   });
 });
+
+describe("BF_SERVER_REPLIES_PAGED_v1 / RETURN_PAUSE / PHONE_ONLY_v2", () => {
+  it("reads every page of the mailbox", async () => {
+    vi.resetModules();
+    const pages = [
+      { value: [{ from: { emailAddress: { address: "a@x.com" } }, receivedDateTime: "2026-12-10T00:00:00Z", subject: "Hi", body: { content: "hello" } }], "@odata.nextLink": "https://graph.microsoft.com/v1.0/me/messages?$skip=500" },
+      { value: [{ from: { emailAddress: { address: "rlynn@avadek.com" } }, receivedDateTime: "2026-12-23T15:03:51Z", subject: "Automatic reply: Getting paid faster", body: { content: "I will be out returning Monday January 4th. Please contact John Beller ( jbeller@avadek.com) with questions." } }] },
+    ];
+    const fetchCalls: string[] = [];
+    vi.doMock("../../db.js", () => ({ pool: { query: vi.fn(async () => ({ rows: [{ id: "u1" }] })) } }));
+    vi.doMock("../../modules/o365/graphClient.js", () => ({ getGraphForUser: vi.fn(async () => ({ fetch: vi.fn(async (u: string) => { fetchCalls.push(u); return { ok: true, json: async () => pages[fetchCalls.length - 1] }; }) })) }));
+    const { mailboxReplies } = await import("../flowSend.js");
+    const r = await mailboxReplies("todd.w@boreal.financial", new Date("2026-12-09T00:00:00Z"));
+    expect(fetchCalls).toHaveLength(2);
+    expect(fetchCalls[1]).toBe("/me/messages?$skip=500");
+    expect(r.replies.map((x) => x.from)).toEqual(["a@x.com", "rlynn@avadek.com"]);
+    expect(r.replies[1]!.auto_reply).toBe(true);
+    expect(r.replies[1]!.referrals?.[0]?.email).toBe("jbeller@avadek.com");
+    vi.doUnmock("../../db.js"); vi.doUnmock("../../modules/o365/graphClient.js"); vi.resetModules();
+  });
+  it("finds the return date and resumes the next weekday morning", async () => {
+    const { returnDate, resumeAt } = await import("../flowWorker.js");
+    const now = new Date("2026-12-23T16:00:00Z");
+    expect(returnDate("I will be out starting after today Friday the 18th and returning Monday January 4th.", now)?.toISOString().slice(0, 10)).toBe("2027-01-04");
+    expect(returnDate("I am currently out of the office December 23, 2026 through January 4, 2027.", now)?.toISOString().slice(0, 10)).toBe("2027-01-04");
+    expect(resumeAt(new Date("2027-01-04T15:00:00Z")).toISOString()).toBe("2027-01-05T15:00:00.000Z");
+    expect(resumeAt(new Date("2027-01-08T15:00:00Z")).toISOString()).toBe("2027-01-11T15:00:00.000Z"); // Friday -> Monday
+  });
+  it("pauses someone who is away, and adds a colleague named with only a phone number", async () => {
+    const { stopRepliedMembers, _resetReplyCursor } = await import("../flowWorker.js");
+    _resetReplyCursor();
+    const calls: Array<[string, any[]]> = [];
+    const db = { query: vi.fn(async (sql: string, params: any[] = []) => {
+      calls.push([sql, params]);
+      if (/SELECT mailbox, min\(since\)/.test(sql)) return { rows: [{ mailbox: "todd.w@boreal.financial", since: "2026-12-03T00:00:00Z" }], rowCount: 1 };
+      if (/FROM contacts c JOIN crm_flow_members m/.test(sql)) return { rows: [{ id: "c1", silo: "BF", company_id: null, company_name: "AVAdek", tags: ["Construction – SLF"], address_country: "US", name: "Rob Lynn" }], rowCount: 1 };
+      if (/UPDATE crm_flow_members SET next_at/.test(sql)) return { rows: [{ contact_id: "c1" }], rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    }) };
+    const replies = vi.fn(async () => ({ connected: true, replies: [
+      { from: "rlynn@avadek.com", at: "2026-12-23T15:03:51Z", subject: "Automatic reply: Getting paid faster", snippet: "I will be out returning Monday January 4th.",
+        auto_reply: true, left: false, referrals: [], phone_only: [{ name: "Xipatli Ramirez", phone: "713-400-6927" }] },
+    ] }));
+    await stopRepliedMembers(db as any, { send: vi.fn(), replies } as any, new Date("2026-12-23T16:00:00Z"));
+    const pause = calls.find(([s]) => /UPDATE crm_flow_members SET next_at/.test(s))!;
+    expect(pause[1]).toEqual(["rlynn@avadek.com", new Date("2027-01-05T15:00:00.000Z")]);
+    const ins = calls.find(([s]) => /INSERT INTO contacts/.test(s) && /phone/.test(s))!;
+    expect(ins[1].slice(0, 4)).toEqual(["Xipatli Ramirez", "Xipatli", "Ramirez", "713-400-6927"]);
+    expect(calls.some(([s]) => /SET status = 'stopped'/.test(s))).toBe(false);
+    // the next pass reads only from about the last read
+    await stopRepliedMembers(db as any, { send: vi.fn(), replies } as any, new Date("2026-12-23T16:01:00Z"));
+    expect((replies.mock.calls[1] as any[])[1].toISOString()).toBe("2026-12-23T15:45:00.000Z");
+  });
+});
