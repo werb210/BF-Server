@@ -180,11 +180,12 @@ describe("GET /api/widget/marketing", () => {
     try {
       const app = express();
       app.use("/api/widget", widgetSummaryRoutes);
-      const res = await request(app).get("/api/widget/marketing").set("Authorization", `Bearer ${token()}`);
+      const t = token(); // one token: two jwt.sign calls a second apart differ (iat), which made this flaky
+      const res = await request(app).get("/api/widget/marketing").set("Authorization", `Bearer ${t}`);
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ registered: 640 });
       expect(seen[0][0]).toMatch(/\/api\/v1\/bi\/widget\/marketing$/);
-      expect(seen[0][1].Authorization).toBe(`Bearer ${token()}`);
+      expect(seen[0][1].Authorization).toBe(`Bearer ${t}`);
     } finally { globalThis.fetch = real; }
   });
   it("says BI is unavailable when BI-Server fails", async () => {
