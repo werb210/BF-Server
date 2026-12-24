@@ -8,6 +8,7 @@ import lenderSelfRoutes from "./lenderSelf.js"; // BF_SERVER_LENDER_SELF_v1
 import referrerSelfRoutes from "./referrerSelf.js"; // BF_SERVER_REFERRER_SELF_v1
 import brokerSelfRoutes from "./brokerSelf.js"; // BF_SERVER_BROKER_PORTAL_v717
 import lenderReferralRoutes from "./lenderReferrals.js"; // BF_SERVER_v825_LENDER_REFERRALS
+import lenderFilesRoutes from "./lenderFiles.js"; // BF_SERVER_LENDER_FILE_STATUS_v1
 import applicationOriginRoutes from "./applicationOrigin.js"; // BF_SERVER_v828_APPLICATION_ORIGIN
 import adminReferrersRoutes from "./adminReferrers.js"; // BF_SERVER_ADMIN_REFERRERS_v1
 import slfRoutes from "./slf.js"; // BF_SERVER_BLOCK_v153_SLF_BACKEND_MINIMAL_v1
@@ -323,6 +324,7 @@ export const API_ROUTE_MOUNTS: ApiRouteMount[] = [
   { path: "/calls", router: callsRoutes },
   { path: "/lender-directory", router: lenderDirectoryRoutes }, // BF_SERVER_LENDER_DIRECTORY_v1 - staff routes check auth themselves; /public/:token is open
   { path: "/lender", router: lenderSelfRoutes }, // BF_SERVER_LENDER_SELF_v1
+  { path: "/lender-files", router: lenderFilesRoutes }, // BF_SERVER_LENDER_FILE_STATUS_v1
   { path: "/referrer", router: referrerSelfRoutes }, // BF_SERVER_REFERRER_SELF_v1
   { path: "/broker", router: brokerSelfRoutes }, // BF_SERVER_BROKER_PORTAL_v717
   { path: "/lender-referrals", router: lenderReferralRoutes }, // BF_SERVER_v825_LENDER_REFERRALS
