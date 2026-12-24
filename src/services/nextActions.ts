@@ -108,7 +108,7 @@ UNION ALL
 
 -- Any other stage for a week.
 SELECT l.id, l.business_name, l.contact_id,
-       'Move it on - stuck in ' || l.pipeline_state AS action,
+       'Move it on - stuck in this stage' AS action,
        'In ' || l.pipeline_state || ' for ' || EXTRACT(day FROM now() - l.pipeline_stage_entered_at)::int::text || ' days' AS reason,
        60 AS priority
   FROM live l
