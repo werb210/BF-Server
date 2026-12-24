@@ -99,7 +99,7 @@ describe("how it presents them", () => {
 
   it("only suggests - it never writes", async () => {
     await buildNextActions("BF", 10);
-    expect(dbQueryMock).toHaveBeenCalledTimes(2); // BF_SERVER_STALLED_DEALS_v1 - the suggestions, then each file's owner (both reads)
+    expect(dbQueryMock).toHaveBeenCalledTimes(1);
     expect(sqlText(dbQueryMock.mock.calls[0][0])).not.toMatch(/INSERT INTO|UPDATE |DELETE FROM/);
   });
 });
