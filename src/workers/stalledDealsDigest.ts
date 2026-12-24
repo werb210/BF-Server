@@ -33,7 +33,7 @@ type Deps = {
 export async function runStalledDigest(pool: Pick<Pool, "query">, now = new Date(), deps?: Partial<Deps>): Promise<number> {
   const { day, hour, weekday } = albertaNow(now);
   if (weekday === 0 || weekday === 6 || hour < 8 || hour >= 17) return 0;
-  const items = await (deps?.build ?? (() => buildNextActions("BF", 500)))();
+  const items = await (deps?.build ?? (() => buildNextActions("BF", 500, { cap: 500 })))();
   if (!items.length) return 0;
   const admins = (await pool.query(`SELECT id::text AS id FROM users WHERE active = true AND role = 'Admin' AND (silo IS NULL OR silo = 'BF')`)).rows.map((r: any) => r.id);
   const byOwner = new Map<string, NextAction[]>();

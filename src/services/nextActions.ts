@@ -128,7 +128,7 @@ SELECT l.id, l.business_name, l.contact_id,
 export async function buildNextActions(
   silo: string | null,
   limit = 25,
-  opts: { ownerUserId?: string | null } = {},
+  opts: { ownerUserId?: string | null; cap?: number } = {},
 ): Promise<NextAction[]> {
   const r = await dbQuery<{
     application_id: string;
@@ -168,5 +168,5 @@ export async function buildNextActions(
     for (const x of ranked) { x.ownerUserId = byId.get(x.applicationId)?.owner ?? null; x.stage = byId.get(x.applicationId)?.stage ?? null; }
   }
   const mine = opts.ownerUserId ? ranked.filter((x) => x.ownerUserId === opts.ownerUserId) : ranked;
-  return mine.slice(0, Math.max(1, Math.min(limit, 500)));
+  return mine.slice(0, Math.max(1, Math.min(limit, opts.cap ?? 100))); // the morning list asks for more (cap 500)
 }
