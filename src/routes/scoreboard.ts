@@ -14,12 +14,13 @@ import { actorId, auditFor } from "../settingsPack/common.js";
 import { brokerageTimeZone } from "../settingsPack/boreal.js";
 import { DEAL_CURRENCY_SQL } from "./dashboard.js";
 import { loadBoard } from "../scoreboard/scoreboard.js";
-import { bfClaim, cleanSettings, listScreens, pairScreen, SCREEN_COLS, screenForToken } from "../scoreboard/screens.js";
+import { cleanSettings, collectPairing, listScreens, localClaim, pairScreen, SCREEN_COLS, screenForToken, startPairing } from "../scoreboard/screens.js";
 
 const router = Router();
 const db = () => pool as any;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const opsUrl = () => process.env.KS_OPS_URL || "https://ops.keystonecrm.online";
+// BF_SERVER_TV_PAIRING_v1 - the address the TV is told to use once paired.
+const serverUrl = () => process.env.BF_SERVER_PUBLIC_URL || "https://server.boreal.financial";
 const COMPANY = "Boreal Financial";
 
 router.get("/tv", safeHandler(async (req: any, res: any) => {
@@ -28,6 +29,17 @@ router.get("/tv", safeHandler(async (req: any, res: any) => {
   if (!screen) return res.status(401).json({ error: "screen_removed", message: "This TV is no longer paired. Pair it again in Settings > Screens." });
   const board = await loadBoard(db(), { tz: brokerageTimeZone(), teamIds: screen.team_ids, dealCurrencySql: DEAL_CURRENCY_SQL });
   return res.json({ ok: true, company: { name: COMPANY, logo_url: null, primary_color: null }, screen: { name: screen.name, slides: screen.slides, rotate_seconds: screen.rotate_seconds }, ...board });
+}));
+
+// BF_SERVER_TV_PAIRING_v1 - the Boreal Financial TV app pairs here (no sign-in: the code alone is useless without an
+// admin typing it into Settings > Screens, and the collect needs the TV's own secret).
+router.post("/tv/pair/start", safeHandler(async (_req: any, res: any) => {
+  res.setHeader("Cache-Control", "no-store");
+  return res.json({ ok: true, ...(await startPairing(db())) });
+}));
+router.post("/tv/pair/collect", safeHandler(async (req: any, res: any) => {
+  res.setHeader("Cache-Control", "no-store");
+  return res.json({ ok: true, ...(await collectPairing(db(), req.body?.code, req.body?.device_secret, serverUrl(), COMPANY)) });
 }));
 
 router.get("/board", auth, requireAuthorization({ roles: [ROLES.ADMIN, ROLES.STAFF, ROLES.OPS] }), safeHandler(async (req: any, res: any) => {
@@ -45,7 +57,7 @@ router.get("/screens", ...admin, safeHandler(async (_req: any, res: any) => {
 router.post("/screens/pair", ...admin, safeHandler(async (req: any, res: any) => {
   const settings = cleanSettings(req.body);
   if ("error" in settings) return res.status(400).json({ error: "invalid", message: settings.error });
-  const out = await pairScreen(db(), { code: req.body?.code, settings, createdBy: actorId(req), claim: bfClaim(opsUrl(), String(req.headers.authorization ?? "")) });
+  const out = await pairScreen(db(), { code: req.body?.code, settings, createdBy: actorId(req), claim: localClaim(db()) });
   if (!out.ok) return res.status(out.status).json({ error: "pair_failed", message: out.message });
   await auditFor(req, "tv_screen.paired", { screen_id: out.screen.id, name: out.screen.name });
   return res.status(201).json({ ok: true, screen: out.screen });
