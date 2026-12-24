@@ -50,7 +50,30 @@ export type LenderMatch = {
   amountMax: number | null;
   matchVersion: number; // BF_SERVER_v887_LENDER_MATCH_FIX
   fundsUpTo: number | null; // BF_SERVER_v940_LENDER_PRODUCT_RULES - lender funds up to N x monthly revenue
+  /** BF_SERVER_LENDER_TRACK_RECORD_v1 - files of this kind sent to the lender in the last 2 years, and how many got an offer. */
+  trackRecord?: { sent: number; offered: number } | null;
 };
+
+/** BF_SERVER_LENDER_TRACK_RECORD_v1 - per lender: files of this product category sent in the last 2 years, and offers made on them. */
+export async function lenderTrackRecord(category: string | null): Promise<Map<string, { sent: number; offered: number }>> {
+  const out = new Map<string, { sent: number; offered: number }>();
+  if (!category) return out;
+  try {
+    const { rows } = await runQuery<{ lender_id: string; sent: number; offered: number }>(
+      `WITH sent AS (
+         SELECT DISTINCT s.lender_id, s.application_id FROM lender_submissions s JOIN applications a ON a.id = s.application_id
+          WHERE a.product_category = $1 AND s.lender_id IS NOT NULL AND s.created_at > now() - interval '2 years')
+       SELECT sent.lender_id, count(*)::int AS sent,
+              count(*) FILTER (WHERE EXISTS (SELECT 1 FROM offers o WHERE o.lender_id::text = sent.lender_id AND o.application_id = sent.application_id))::int AS offered
+         FROM sent GROUP BY sent.lender_id`, [category]);
+    for (const r of rows) out.set(String(r.lender_id), { sent: Number(r.sent) || 0, offered: Number(r.offered) || 0 });
+  } catch (err: any) {
+    console.warn("[lender-match] track record failed", { category, message: err?.message });
+  }
+  return out;
+}
+/** At least this many similar files before the track record moves the score. */
+export const TRACK_RECORD_MIN = 3;
 
 /** A product the file was hidden from, and why (BF_SERVER_v940_LENDER_PRODUCT_RULES). */
 export type ExcludedProduct = { id: string; lenderName: string; productName: string; reasons: string[] };
@@ -122,6 +145,7 @@ export async function matchLendersDetailed(input: PrequalInput, figures?: FileFi
     return false;
   }) : filtered;
 
+  const record = await lenderTrackRecord(input.productCategory ?? null);
   const matches = allowed
     .map((row): LenderMatch => {
       const minN = row.min_amount === null || row.min_amount === undefined ? null : Number(row.min_amount);
@@ -132,7 +156,10 @@ export async function matchLendersDetailed(input: PrequalInput, figures?: FileFi
       const revenueScore  = input.revenue && input.revenue >= 120000 ? 0.9 : 0.6;
       // A request above what the lender funds on this revenue is a weaker fit (the lender may fund less).
       const capFit        = figures && requestedAmount ? (() => { const u = fundsUpTo(row.match_rules, figures); return u !== null && requestedAmount > u ? 0.5 : 1; })() : 1;
-      const aggregate     = (amountScore * 0.5 + maturityScore * 0.25 + revenueScore * 0.25) * capFit;
+      const fit           = (amountScore * 0.5 + maturityScore * 0.25 + revenueScore * 0.25) * capFit;
+      // BF_SERVER_LENDER_TRACK_RECORD_v1 - how often this lender made an offer on files like this one (smoothed); a fifth of the score once 3+ were sent.
+      const tr            = record.get(String(row.lender_id)) ?? null;
+      const aggregate     = tr && tr.sent >= TRACK_RECORD_MIN ? fit * 0.8 + ((tr.offered + 1) / (tr.sent + 2)) * 0.2 : fit;
       const minText       = minN ? `$${minN.toLocaleString("en-CA")}` : "no minimum";
       const maxText       = maxN ? `$${maxN.toLocaleString("en-CA")}` : "no maximum";
       // BF_SERVER_v887_LENDER_MATCH_FIX - say what the score is built from, in plain words.
@@ -142,6 +169,7 @@ export async function matchLendersDetailed(input: PrequalInput, figures?: FileFi
         ...(upTo !== null ? [`funds up to $${upTo.toLocaleString("en-CA")} on this file's revenue`] : []),
         input.timeInBusiness == null ? "time in business not given" : `${Math.round(input.timeInBusiness)} months in business`,
         input.revenue == null ? "annual revenue not given" : `annual revenue about $${Math.round(input.revenue).toLocaleString("en-CA")}`,
+        ...(tr && tr.sent ? [`offered on ${tr.offered} of ${tr.sent} similar file${tr.sent === 1 ? "" : "s"} we sent`] : []),
       ].join("; ") + ".";
       return {
         id:               row.product_id,
@@ -158,6 +186,7 @@ export async function matchLendersDetailed(input: PrequalInput, figures?: FileFi
         amountMax:        maxN,
         matchVersion:     MATCH_VERSION,
         fundsUpTo:        upTo,
+        trackRecord:      tr,
       };
     })
     .sort((a: LenderMatch, b: LenderMatch) => b.matchPercent - a.matchPercent);
