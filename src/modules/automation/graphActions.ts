@@ -7,6 +7,7 @@ import { runAction as runV1Action } from "./automationSteps.js";
 import { ssrfSafeFetch, SsrfBlockedError } from "../../security/ssrfGuard.js"; // BF_SERVER_v789_SSRF_GUARD
 import { recordAuditEvent, type AuditParams } from "../audit/audit.service.js"; // BF_SERVER_v789_SSRF_GUARD
 import { logWarnSwallowed } from "../../lib/logWarnSwallowed.js";
+import { BI_ACTIONS } from "./graph.js";
 
 const TASK_TYPES = ["CALL", "EMAIL", "SMS", "TODO"];
 const TASK_PRIORITIES = ["NONE", "LOW", "MEDIUM", "HIGH"];
@@ -62,11 +63,17 @@ async function auditWebhookSend(
   }
 }
 
+/** BF_SERVER_AUTOMATIONS_BI_v1 - the owner BI-Server sent with the event (a BF staff user id), for BI records. */
+const ctxOwner = (e: any): string | null => {
+  const v = e?.context?.owner_id ?? e?.context?.owner_user_id;
+  return typeof v === "string" && /^[0-9a-f-]{36}$/i.test(v) ? v : null;
+};
+
 async function ownerOf(deps: EngineDeps, e: any, to: unknown): Promise<string | null> {
   if (typeof to === "string" && /^[0-9a-f-]{36}$/i.test(to)) return to;
   const r = await deps.query(
-    `SELECT COALESCE((SELECT owner_user_id FROM applications WHERE id::text = $1), (SELECT owner_id FROM contacts WHERE id::text = $2), ${FALLBACK_USER_SQL})::text AS id`,
-    [e.application_id, e.contact_id]);
+    `SELECT COALESCE((SELECT owner_user_id FROM applications WHERE id::text = $1), (SELECT owner_id FROM contacts WHERE id::text = $2), $3::uuid, ${FALLBACK_USER_SQL})::text AS id`,
+    [e.application_id, e.contact_id, ctxOwner(e)]);
   return r.rows[0]?.id ?? null;
 }
 
@@ -129,6 +136,11 @@ export async function runGraphAction(deps: EngineDeps, e: any, node: ActionNode)
       }
       const userId = await ownerOf(deps, e, p.to);
       if (!userId) return "skip: nobody to notify";
+      if (channel === "push") { // BF_SERVER_AUTOMATIONS_BI_v1 - the staff member's phone (dialer / portal app)
+        const { sendStaffAlert } = await import("../../services/notifications/staffAlerts.js");
+        const sent = await sendStaffAlert({ userId, title: String(ctx.workflow_name ?? "Boreal automation").slice(0, 80), body: message.slice(0, 300), category: "TASK", type: "task_due", data: { url: link } as any }, { query: q });
+        return sent ? `staff ${userId} sent a phone notice` : "skip: staff member has no phone app signed in";
+      }
       if (channel === "in_app") {
         await q(`INSERT INTO notifications (user_id, type, ref_table, ref_id, body, context_url) VALUES ($1::uuid, 'automation', 'automation_enrollments', $2, $3, $4)`,
           [userId, e.id, message.slice(0, 500), link]);
@@ -171,10 +183,10 @@ export async function runGraphAction(deps: EngineDeps, e: any, node: ActionNode)
       const r = await q(
         `INSERT INTO tasks (silo, title, body, type, priority, due_at, assignee_user_id, contact_id, source, source_ref_id)
          VALUES ($1, $2, $3, $4, $5, now() + ($6 || ' hours')::interval,
-                 COALESCE($7::uuid, (SELECT owner_user_id FROM applications WHERE id::text = $8), (SELECT owner_id FROM contacts WHERE id::text = $9), ${FALLBACK_USER_SQL}),
+                 COALESCE($7::uuid, (SELECT owner_user_id FROM applications WHERE id::text = $8), (SELECT owner_id FROM contacts WHERE id::text = $9), $11::uuid, ${FALLBACK_USER_SQL}),
                  $9::uuid, 'WORKFLOW', $10::uuid)
          RETURNING id::text AS id`,
-        [e.silo, t(p.title || "Follow up").slice(0, 200), t(p.body || "") || null, type, priority, String(hours), assignee, e.application_id, e.contact_id, e.id]);
+        [e.silo, t(p.title || "Follow up").slice(0, 200), t(p.body || "") || null, type, priority, String(hours), assignee, e.application_id, e.contact_id, e.id, ctxOwner(e)]);
       return `task ${r.rows[0]?.id ?? ""}`;
     }
     case "set_contact_field": {
@@ -247,9 +259,60 @@ export async function runGraphAction(deps: EngineDeps, e: any, node: ActionNode)
       const id = await enrollContactInRule(deps, String(p.workflowId), { silo: e.silo, contactId: e.contact_id, applicationId: e.application_id, data: { source: "workflow", from_workflow: e.rule_id } });
       return id ? `enrolled in workflow ${p.workflowId}` : "skip: not enrolled (already enrolled or not found)";
     }
+    // BF_SERVER_AUTOMATIONS_BI_v1 - an email typed in the workflow (no template). Same suppression as send_email.
+    case "send_simple_email": {
+      if (!e.contact_id) return "skip: no contact";
+      const c = await q(`SELECT c.email FROM contacts c WHERE c.id::text = $1 AND COALESCE(c.email,'') <> '' AND COALESCE(c.marketing_opt_out, false) = false LIMIT 1`, [e.contact_id]);
+      const to = c.rows[0]?.email;
+      if (!to) return "skip: no email or unsubscribed";
+      if (!deps.sendEmail) throw new Error("email sending is not configured");
+      const subject = t(p.subject).slice(0, 300);
+      const html = esc(t(p.body)).replace(/\n/g, "<br>");
+      const r = await deps.sendEmail({ to, subject, html, contactId: e.contact_id, from: typeof p.fromMailbox === "string" && p.fromMailbox ? p.fromMailbox : null });
+      if (!r.ok) throw new Error(`email failed: ${String(r.error ?? "").slice(0, 200)}`);
+      await q(`INSERT INTO crm_timeline_events (contact_id, event_type, payload) VALUES ($1::uuid, 'email_marketing_sent', $2::jsonb)`, [e.contact_id, JSON.stringify({ subject, source: "automation", rule_id: e.rule_id })]);
+      return `email sent: ${subject}`;
+    }
+    case "unenroll_workflow": {
+      if (!p.workflowId) return "skip: no workflow";
+      const subjectSql = e.contact_id ? "contact_id::text" : "application_id";
+      const subject = e.contact_id ?? e.application_id;
+      if (!subject) return "skip: nothing to unenroll";
+      const r = await q(
+        `UPDATE automation_enrollments SET status = 'completed', completed_at = now(), locked_until = NULL, wait_event = NULL, updated_at = now()
+          WHERE rule_id::text = $1 AND status = 'active' AND ${subjectSql} = $2 AND id::text <> $3`, [String(p.workflowId), String(subject), String(e.id)]);
+      return `left workflow ${p.workflowId} (${r.rowCount ?? 0})`;
+    }
     default:
+      if (BI_ACTIONS.has(node.action)) return runBiAction(deps, e, node.action, p, t);
       return `skip: unknown action ${node.action}`;
   }
+}
+
+// BF_SERVER_AUTOMATIONS_BI_v1 - PGI actions run on BI-Server, which owns the applications, contacts and sequences.
+// BI-Server checks its own unsubscribes and opt-outs before any email or text. Errors throw so the engine retries.
+export async function runBiAction(deps: EngineDeps, e: any, action: string, p: Record<string, any>, t: (s: unknown) => string): Promise<string> {
+  if (String(e.silo ?? "").toUpperCase() !== "BI") return "skip: PGI actions run in the BI silo only";
+  const ref = String(e.application_id ?? "");
+  const m = /^bi-(app|contact):([0-9a-f-]{36})$/i.exec(ref);
+  if (!m) return "skip: not a PGI record";
+  const ctx = e.context ?? {};
+  const params: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(p)) params[k] = typeof v === "string" && ["subject", "body", "stage"].includes(k) ? t(v) : v;
+  const body = { action, subject: { type: m[1] === "app" ? "application" : "contact", id: m[2], contact_id: ctx.bi_contact_id ?? null },
+    params, workflowId: e.rule_id ?? null, enrollmentId: e.id ?? null };
+  const { signServiceToken } = await import("../../auth/serviceTokens.js");
+  const { biServerBaseUrl } = await import("../../services/biOutreach.js");
+  const doFetch = (deps as any).biFetch ?? ((u: string, init: any) => fetch(u, init));
+  const r = await doFetch(`${biServerBaseUrl()}/api/v1/bi/internal/automation/action`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${signServiceToken("bi-server")}` },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const j: any = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`PGI action ${action} failed (${r.status}): ${String(j?.error ?? "").slice(0, 160)}`);
+  return String(j?.result ?? `${action} done`).slice(0, 300);
 }
 
 // BF_SERVER_v796_TEST_DETAIL - what a step would do in a test run, in plain words. Read-only: it never
@@ -290,6 +353,14 @@ export async function describeTestAction(deps: EngineDeps, e: any, node: ActionN
         const how = channel === "email" ? "an internal email" : channel === "sms" ? "an internal text" : "an in-app notice";
         return `would send ${how} to ${name || "nobody (no owner found)"}: ${t(p.message).slice(0, 160)}`;
       }
+      case "bi_set_stage": return `would move the PGI application to ${t(p.stage)}`;
+      case "bi_set_contact_stage": return `would move the contact to ${t(p.stage)}`;
+      case "bi_send_email": return `would email ${t("{{email}}") || "the contact"}: ${t(p.subject).slice(0, 120)} (only if they have not unsubscribed)`;
+      case "bi_send_sms": return `would text ${t("{{phone}}") || "the contact"} (only if they have not opted out)`;
+      case "bi_add_to_email_sequence": return `would add them to the email sequence ${t(p.sequence)}`;
+      case "bi_add_to_linkedin_sequence": return `would add them to the LinkedIn sequence ${t(p.sequence)}`;
+      case "bi_stop_sequences": return "would stop their email and LinkedIn sequences";
+      case "unenroll_workflow": return "would take them out of the other workflow";
       case "send_sms":
         return p.kind === "transactional" ? null : `would run: ${label} (marketing text - sent only if they agreed to marketing texts)`;
       default:

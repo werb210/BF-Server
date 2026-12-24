@@ -164,12 +164,24 @@ export const TRIGGER_TYPES = [
   "contact.created", "contact.field_changed", "application.created", "application.stage_changed", "document.uploaded", "document.rejected",
   "booking.created", "meeting.completed", "message.inbound", "call.missed", "link.clicked", "email.opened", "email.clicked", "email.bounced",
   "email.unsubscribed", "date.relative", "no_reply", "manual",
+  // BF_SERVER_AUTOMATIONS_BI_v1 - PGI events sent by BI-Server (POST /api/service/automation-events), BI silo only.
+  "bi.application.created", "bi.application.stage_changed", "bi.document.uploaded", "bi.document.rejected", "bi.quote.ready",
+  "bi.policy.bound", "bi.policy.renewal_due", "bi.contact.created", "bi.contact.stage_changed", "bi.contact.replied",
 ] as const;
 export const ACTION_TYPES = [
   "send_email", "send_sms", "notify_client", "notify_staff", "team_post", "rotate_owner", "assign_owner", "create_task", "add_note",
   "set_contact_field", "set_application_stage", "add_tag", "remove_tag", "add_to_list", "remove_from_list", "webhook", "enroll_workflow",
+  // BF_SERVER_AUTOMATIONS_BI_v1 - more actions: a typed email, leave another workflow, and the PGI (BI-Server) actions.
+  "send_simple_email", "unenroll_workflow",
+  "bi_set_stage", "bi_set_contact_stage", "bi_add_note", "bi_send_email", "bi_send_sms", "bi_assign_owner",
+  "bi_add_to_email_sequence", "bi_add_to_linkedin_sequence", "bi_stop_sequences",
 ] as const;
-export const SEND_ACTIONS = new Set(["send_email", "send_sms", "notify_client", "notify_staff"]);
+/** BF_SERVER_AUTOMATIONS_BI_v1 - actions carried out by BI-Server (POST /api/v1/bi/internal/automation/action). */
+export const BI_ACTIONS = new Set(["bi_set_stage", "bi_set_contact_stage", "bi_add_note", "bi_send_email", "bi_send_sms", "bi_assign_owner",
+  "bi_add_to_email_sequence", "bi_add_to_linkedin_sequence", "bi_stop_sequences"]);
+/** Enrollments about a BI-Server record carry its id with this prefix in automation_enrollments.application_id. */
+export const isBiSubject = (id: unknown) => typeof id === "string" && /^bi-(app|contact):/.test(id);
+export const SEND_ACTIONS = new Set(["send_email", "send_sms", "notify_client", "notify_staff", "send_simple_email", "bi_send_email", "bi_send_sms"]);
 export const CONTACT_FIELDS_SETTABLE = ["first_name", "last_name", "name", "email", "phone", "job_title", "company_name", "lead_status", "lifecycle_stage", "status", "role"];
 
 // ---- validation ---------------------------------------------------------------
@@ -217,7 +229,7 @@ export function validateGraph(graph: unknown, settings?: unknown, goal?: unknown
         }
         if (n.action === "notify_client" && !String(p.body ?? "").trim()) issues.push({ nodeId: id, message: "the notice needs a message" });
         if (n.action === "notify_staff") {
-          if (!["email", "sms", "in_app", "team"].includes(String(p.channel ?? "in_app"))) issues.push({ nodeId: id, message: "unknown staff channel" });
+          if (!["email", "sms", "in_app", "team", "push"].includes(String(p.channel ?? "in_app"))) issues.push({ nodeId: id, message: "unknown staff channel" });
           if (!String(p.message ?? "").trim()) issues.push({ nodeId: id, message: "the staff notice needs a message" });
         }
         if (n.action === "team_post" && !String(p.channel ?? "").trim()) issues.push({ nodeId: id, message: "pick a Team channel" });
@@ -226,6 +238,14 @@ export function validateGraph(graph: unknown, settings?: unknown, goal?: unknown
         if (n.action === "assign_owner" && !p.userId) issues.push({ nodeId: id, message: "pick an owner" });
         if (n.action === "create_task" && !String(p.title ?? "").trim()) issues.push({ nodeId: id, message: "the task needs a title" });
         if (n.action === "add_note" && !String(p.body ?? "").trim()) issues.push({ nodeId: id, message: "the note needs text" });
+        // BF_SERVER_AUTOMATIONS_BI_v1
+        if ((n.action === "send_simple_email" || n.action === "bi_send_email") && (!String(p.subject ?? "").trim() || !String(p.body ?? "").trim())) issues.push({ nodeId: id, message: "the email needs a subject and a message" });
+        if (n.action === "bi_send_sms" && !String(p.body ?? "").trim()) issues.push({ nodeId: id, message: "the text needs a message" });
+        if (n.action === "bi_add_note" && !String(p.body ?? "").trim()) issues.push({ nodeId: id, message: "the note needs text" });
+        if ((n.action === "bi_set_stage" || n.action === "bi_set_contact_stage") && !String(p.stage ?? "").trim()) issues.push({ nodeId: id, message: "pick a stage" });
+        if ((n.action === "bi_add_to_email_sequence" || n.action === "bi_add_to_linkedin_sequence") && !String(p.sequence ?? "").trim()) issues.push({ nodeId: id, message: "pick a sequence" });
+        if (n.action === "bi_assign_owner" && !p.userId) issues.push({ nodeId: id, message: "pick an owner" });
+        if (n.action === "unenroll_workflow" && !p.workflowId) issues.push({ nodeId: id, message: "pick the workflow to leave" });
         if (n.action === "set_contact_field" && !CONTACT_FIELDS_SETTABLE.includes(String(p.field))) issues.push({ nodeId: id, message: "pick a contact field that can be set" });
         if (n.action === "set_application_stage" && !String(p.stage ?? "").trim()) issues.push({ nodeId: id, message: "pick a stage" });
         if ((n.action === "add_tag" || n.action === "remove_tag") && !String(p.tag ?? "").trim()) issues.push({ nodeId: id, message: "enter a tag" });

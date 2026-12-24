@@ -45,7 +45,9 @@ export async function buildContext(q: Query, ev: AutomationEvent): Promise<Recor
   const ctx: Record<string, unknown> = { ...(ev.data ?? {}), from_stage: ev.fromStage ?? null, to_stage: ev.toStage ?? null };
   let contactId = ev.contactId ?? null;
   let silo = ev.silo ?? null;
-  if (ev.applicationId) {
+  // BF_SERVER_AUTOMATIONS_BI_v1 - a BI-Server record ("bi-app:<id>" / "bi-contact:<id>"): its facts come in ev.data.
+  const external = typeof ev.applicationId === "string" && /^bi-(app|contact):/.test(ev.applicationId);
+  if (ev.applicationId && !external) {
     const a = await q(
       `SELECT a.id::text AS id, a.silo, a.contact_id::text AS contact_id, a.pipeline_state, a.product_type, a.requested_amount,
               a.source, a.owner_user_id::text AS owner_user_id
