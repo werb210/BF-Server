@@ -61,7 +61,7 @@ describe("what it suggests", () => {
   });
 
   it("ignores soft-deleted uploads when deciding a promise was kept", async () => {
-    expect(branch(await suggestionSql(), "documents were promised")).toContain("d.deleted_at IS NULL");
+    expect(branch(await suggestionSql(), "documents were promised")).toContain("COALESCE(d.status, '') <> 'deleted'"); // BF_SERVER_STALLED_DEALS_v1 - documents has no deleted_at
   });
 
   it("only says every lender passed when at least one actually responded", async () => {
@@ -76,7 +76,7 @@ describe("how it presents them", () => {
     dbQueryMock.mockResolvedValue({ rows: [row("app-1", 50), row("app-1", 100), row("app-1", 70), row("app-2", 90)] });
     const out = await buildNextActions("BF");
     expect(out).toHaveLength(2);
-    expect(out[0]).toEqual({ applicationId: "app-1", businessName: "Biz app-1", contactId: "c-app-1", action: "a100", reason: "because 100", priority: 100 });
+    expect(out[0]).toMatchObject({ applicationId: "app-1", businessName: "Biz app-1", contactId: "c-app-1", action: "a100", reason: "because 100", priority: 100 });
     expect(out[1].applicationId).toBe("app-2");
   });
 
@@ -93,7 +93,7 @@ describe("how it presents them", () => {
     dbQueryMock.mockResolvedValue({ rows: [row("app-1", 100)] });
     await buildNextActions("BF");
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect(dbQueryMock).toHaveBeenCalledTimes(1);
+    expect(dbQueryMock).toHaveBeenCalledTimes(2); // BF_SERVER_STALLED_DEALS_v1 - the suggestions, then each file's owner (both reads)
     expect(Object.keys(nextActionsModule)).toEqual(["buildNextActions"]);
   });
 

@@ -18,6 +18,9 @@ export type NextAction = {
   contactId: string | null;
   action: string;
   reason: string;
+  /** BF_SERVER_STALLED_DEALS_v1 - who owns the file and where it sits, for the per-owner morning list. */
+  ownerUserId?: string | null;
+  stage?: string | null;
   // Higher sorts first. Set from how time-sensitive the signal is, not from how
   // large the deal is - chasing a promise made yesterday beats a stale file.
   priority: number;
@@ -26,7 +29,7 @@ export type NextAction = {
 const SUGGESTION_SQL = `
 WITH live AS (
   SELECT a.id::text AS id, a.name AS business_name, a.contact_id::text AS contact_id,
-         a.updated_at, a.silo
+         a.updated_at, a.silo, a.pipeline_state, a.pipeline_stage_entered_at
     FROM applications a
    WHERE ($1::text IS NULL OR a.silo = $1)
      AND COALESCE(a.pipeline_state, a.status, '') !~* 'funded|declined|closed|rejected'
@@ -46,7 +49,7 @@ SELECT l.id AS application_id, l.business_name, l.contact_id,
      SELECT 1 FROM documents d
       WHERE d.application_id::text = l.id
         AND d.created_at > cl.created_at
-        AND d.deleted_at IS NULL
+        AND COALESCE(d.status, '') <> 'deleted' -- BF_SERVER_STALLED_DEALS_v1: documents has no deleted_at; the query failed every time
    )
 
 UNION ALL
@@ -78,6 +81,42 @@ SELECT l.id, l.business_name, l.contact_id,
 UNION ALL
 
 -- Nothing at all has happened for a fortnight.
+-- BF_SERVER_STALLED_DEALS_v1 - sent to lenders 2+ days ago and not one has answered.
+SELECT l.id, l.business_name, l.contact_id,
+       'Chase the lender - no reply in 2 days' AS action,
+       'Sent to ' || COUNT(s.id)::text || ' lender(s), no answer yet' AS reason,
+       85 AS priority
+  FROM live l
+  JOIN lender_submissions s ON s.application_id = l.id
+ WHERE l.pipeline_state ILIKE 'off to lender'
+   AND NOT EXISTS (SELECT 1 FROM application_lender_responses r WHERE r.application_id = l.id)
+ GROUP BY l.id, l.business_name, l.contact_id
+HAVING MAX(COALESCE(s.submitted_at, s.created_at)) < now() - interval '48 hours'
+   AND COUNT(*) FILTER (WHERE s.response_received_at IS NOT NULL) = 0
+
+UNION ALL
+
+-- An offer the client has not accepted after 2 days.
+SELECT l.id, l.business_name, l.contact_id,
+       'Call the client - their offer is waiting' AS action,
+       'Offer out for ' || EXTRACT(day FROM now() - l.pipeline_stage_entered_at)::int::text || ' day(s)' AS reason,
+       80 AS priority
+  FROM live l
+ WHERE l.pipeline_state = 'Offer' AND l.pipeline_stage_entered_at < now() - interval '48 hours'
+
+UNION ALL
+
+-- Any other stage for a week.
+SELECT l.id, l.business_name, l.contact_id,
+       'Move it on - stuck in this stage' AS action,
+       'In ' || l.pipeline_state || ' for ' || EXTRACT(day FROM now() - l.pipeline_stage_entered_at)::int::text || ' days' AS reason,
+       60 AS priority
+  FROM live l
+ WHERE l.pipeline_stage_entered_at < now() - interval '7 days'
+   AND COALESCE(l.pipeline_state, '') NOT IN ('', 'Offer', 'Hold', 'Accepted')
+
+UNION ALL
+
 SELECT l.id, l.business_name, l.contact_id,
        'Follow up - the file has gone quiet' AS action,
        'No activity for ' || EXTRACT(day FROM now() - l.updated_at)::int::text || ' days' AS reason,
@@ -89,6 +128,7 @@ SELECT l.id, l.business_name, l.contact_id,
 export async function buildNextActions(
   silo: string | null,
   limit = 25,
+  opts: { ownerUserId?: string | null; cap?: number } = {},
 ): Promise<NextAction[]> {
   const r = await dbQuery<{
     application_id: string;
@@ -117,7 +157,16 @@ export async function buildNextActions(
     if (!prior || item.priority > prior.priority) best.set(item.applicationId, item);
   }
 
-  return Array.from(best.values())
-    .sort((a, b) => b.priority - a.priority || a.applicationId.localeCompare(b.applicationId))
-    .slice(0, Math.max(1, Math.min(limit, 100)));
+  const ranked = Array.from(best.values())
+    .sort((a, b) => b.priority - a.priority || a.applicationId.localeCompare(b.applicationId));
+  // BF_SERVER_STALLED_DEALS_v1 - owner and stage, so each person gets their own list.
+  if (ranked.length) {
+    const o = await dbQuery<{ id: string; owner: string | null; stage: string | null }>(
+      `SELECT id::text AS id, owner_user_id::text AS owner, pipeline_state AS stage FROM applications WHERE id::text = ANY($1::text[])`,
+      [ranked.map((x) => x.applicationId)]);
+    const byId = new Map((o.rows ?? []).map((r) => [r.id, r]));
+    for (const x of ranked) { x.ownerUserId = byId.get(x.applicationId)?.owner ?? null; x.stage = byId.get(x.applicationId)?.stage ?? null; }
+  }
+  const mine = opts.ownerUserId ? ranked.filter((x) => x.ownerUserId === opts.ownerUserId) : ranked;
+  return mine.slice(0, Math.max(1, Math.min(limit, opts.cap ?? 100))); // the morning list asks for more (cap 500)
 }
