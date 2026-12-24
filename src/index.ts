@@ -511,6 +511,11 @@ export async function start(): Promise<void> {
     try { const w = startTaskRemindersWorker(pool); workerStops.push(w.stop); console.log("[startup] task-reminders worker started"); }
     catch (err) { console.error("[startup] task-reminders worker failed to start:", err); }
 
+    // BF_SERVER_STALLED_DEALS_v1 - weekday-morning stalled-deals list per owner.
+    const { startStalledDealsDigest } = await import("./workers/stalledDealsDigest.js");
+    try { const w = startStalledDealsDigest(pool); workerStops.push(w.stop); console.log("[startup] stalled-deals digest started"); }
+    catch (err) { console.error("[startup] stalled-deals digest failed to start:", err); }
+
     // BF_SERVER_BI_HANDOFF_RETRY_v397 - retry PGI handoffs that failed at submit time.
     try {
       const { startBiHandoffRetryWorker } = await import("./services/biHandoffRetry.js");

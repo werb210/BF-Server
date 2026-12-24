@@ -2,6 +2,7 @@ import { Router } from "express";
 import { ROLES, type Role } from "../auth/roles.js";
 import adminRoutes from "./admin.js";
 import automationRoutes from "./automations.js"; // BF_SERVER_AUTOMATION_ENGINE_v1
+import nextActionsRoutes from "./nextActionsRoutes.js"; // BF_SERVER_STALLED_DEALS_v1
 import clientPushRoutes from "./clientPush.js"; // BF_SERVER_CLIENT_PUSH_TOKEN_v1
 import lenderSelfRoutes from "./lenderSelf.js"; // BF_SERVER_LENDER_SELF_v1
 import referrerSelfRoutes from "./referrerSelf.js"; // BF_SERVER_REFERRER_SELF_v1
@@ -735,6 +736,7 @@ export function registerApiRouteMounts(app: Router): void {
 
   mount(app, "/ocr/admin", Router().use(requireAuth, ocrAdminRoutes));
   mount(app, "/automations", Router().use(requireAuth, automationRoutes)); // BF_SERVER_AUTOMATION_ENGINE_v1
+  mount(app, "/next-actions", Router().use(requireAuth, nextActionsRoutes)); // BF_SERVER_STALLED_DEALS_v1
   mount(app, "/crm/flows", Router().use(requireAuth, crmFlowRoutes)); // BF_SERVER_CRM_FLOWS_v1 - before /crm
   mount(app, "/crm/engagement", Router().use(requireAuth, crmEngagementRoutes)); // BF_SERVER_ENGAGEMENT_v1 - before /crm
   mount(app, "/crm/views", Router().use(requireAuth, crmViewRoutes)); // BF_SERVER_CRM_SAVED_VIEWS_v1 - before /crm
