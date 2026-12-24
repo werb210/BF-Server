@@ -17,6 +17,10 @@ export const OPS_TIMEOUT_MS = 15_000;
 
 /** The link settings: a licensee's own key, else Boreal's CRM key with KS-Ops, else null. */
 export function opsConfig(env: NodeJS.ProcessEnv = process.env): OpsConfig | null {
+  // BF_SERVER_WATCHLIST_OFF_KEYSTONE_v1 (Todd 2026-12-24: "do it") - Boreal no longer talks to Keystone. The live server
+  // (process.env) has no watchlist link unless KS_WATCHLIST_LINK=on is set on purpose; the fraud checks carry on without
+  // the shared watchlist, and nothing is fetched from or sent to Keystone. Settings passed in explicitly (tests) still work.
+  if (env === process.env && String(env.KS_WATCHLIST_LINK ?? "").trim().toLowerCase() !== "on") return null;
   const url = (String(env.KS_OPS_URL ?? "").trim() || "https://ops.keystonecrm.online").replace(/\/+$/, "");
   const licenseeId = String(env.KS_LICENSEE_ID ?? "").trim();
   const key = String(env.KS_OPS_KEY ?? "").trim();
