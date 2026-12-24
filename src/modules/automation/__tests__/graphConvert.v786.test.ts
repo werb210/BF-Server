@@ -103,7 +103,7 @@ describe("validation", () => {
 
 describe("library and catalog", () => {
   it("has the 4 system automations plus booked call follow-up and no reply after 3 days, all valid", () => {
-    const items = libraryItems();
+    const items = libraryItems().filter((i) => !i.key.startsWith("bi_")); // BF_SERVER_AUTOMATIONS_BI_v1 - PGI ones are tested on their own
     expect(items.map((i) => i.name)).toEqual([
       "Funded: thank you, referral ask, insurance", "Missed inbound call", "New website lead", "Offer not accepted after 48 hours",
       "Booked call follow-up", "No reply after 3 days",
@@ -114,7 +114,9 @@ describe("library and catalog", () => {
     const c = catalogStatic();
     expect(c.triggers.map((t) => t.type)).toContain("date.relative");
     expect(c.triggers.every((t) => t.label && t.group && Array.isArray(t.filterFields))).toBe(true);
-    expect(c.actions.map((a) => a.action)).toEqual(["send_email", "send_sms", "notify_client", "notify_staff", "team_post", "rotate_owner", "assign_owner", "create_task", "add_note", "set_contact_field", "set_application_stage", "add_tag", "remove_tag", "add_to_list", "remove_from_list", "webhook", "enroll_workflow"]);
+    expect(c.actions.map((a) => a.action)).toEqual(["send_email", "send_sms", "notify_client", "notify_staff", "team_post", "rotate_owner", "assign_owner", "create_task", "add_note", "set_contact_field", "set_application_stage", "add_tag", "remove_tag", "add_to_list", "remove_from_list", "webhook", "enroll_workflow",
+      "send_simple_email", "unenroll_workflow", "bi_set_stage", "bi_set_contact_stage", "bi_add_note", "bi_send_email", "bi_send_sms", "bi_assign_owner",
+      "bi_add_to_email_sequence", "bi_add_to_linkedin_sequence", "bi_stop_sequences"]);
     expect(c.fields.find((f) => f.key === "email.opened")?.type).toBe("boolean");
   });
 });

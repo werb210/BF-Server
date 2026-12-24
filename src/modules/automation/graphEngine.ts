@@ -9,7 +9,7 @@ import { runCheck } from "./automationSteps.js";
 import { describeTestAction, runGraphAction } from "./graphActions.js";
 import {
   conditionsPass, convertV1Rule, durationMs, fieldsOf, nextTimeOfDay, normalizeSettings, quietHoursRelease, effectiveTz,
-  renderTokens, SEND_ACTIONS, MAX_STEPS_PER_DAY,
+  renderTokens, SEND_ACTIONS, MAX_STEPS_PER_DAY, isBiSubject,
   type Graph, type GraphNode, type Goal, type Settings, type Trigger,
 } from "./graph.js";
 
@@ -153,12 +153,16 @@ export async function emitGraph(deps: EngineDeps, ev: AutomationEvent): Promise<
     if (id) ids.push(id);
   }
   const contactId = (ctx.contact_id as string | null) ?? null;
-  if (contactId) {
+  // BF_SERVER_AUTOMATIONS_BI_v1 - a BI-Server record has no BF contact: it is matched on application_id ("bi-app:<id>").
+  const externalId = !contactId && isBiSubject(ctx.application_id) ? String(ctx.application_id) : null;
+  const subjectSql = contactId ? "contact_id::text" : "application_id";
+  const subject = contactId ?? externalId;
+  if (subject) {
     // Wake enrollments parked on "until this event happens".
     const waiting = await q(
       `SELECT ${ENROLL_COLS} FROM automation_enrollments
-        WHERE status = 'active' AND schema_version = 2 AND wait_event = $1 AND contact_id::text = $2 AND silo = $3`,
-      [ev.trigger, contactId, silo]);
+        WHERE status = 'active' AND schema_version = 2 AND wait_event = $1 AND ${subjectSql} = $2 AND silo = $3`,
+      [ev.trigger, subject, silo]);
     for (const e of waiting.rows) {
       const graph = asObj(e.graph) as Graph;
       const node = graph?.nodes?.[e.current_node_id] as GraphNode | undefined;
@@ -172,7 +176,7 @@ export async function emitGraph(deps: EngineDeps, ev: AutomationEvent): Promise<
     // Goals are checked on every event for the contact.
     const active = await q(
       `SELECT ${ENROLL_COLS} FROM automation_enrollments
-        WHERE status = 'active' AND schema_version = 2 AND goal IS NOT NULL AND contact_id::text = $1`, [contactId]);
+        WHERE status = 'active' AND schema_version = 2 AND goal IS NOT NULL AND ${subjectSql} = $1`, [subject]);
     for (const e of active.rows) {
       const settings = normalizeSettings(asObj(e.settings));
       if (!settings.unenrollOnGoal) continue;

@@ -217,6 +217,40 @@ router.post("/tasks", async (req, res) => {
   }
 });
 
+// BF_SERVER_AUTOMATIONS_BI_v1 - BI-Server's PGI events (from its outbox) run the BI silo's workflows here. The record
+// stays on BI-Server: the enrollment carries "bi-app:<id>" / "bi-contact:<id>" and the facts BI-Server sent.
+const BI_EVENT = /^bi\.(application\.(created|stage_changed)|document\.(uploaded|rejected)|quote\.ready|policy\.(bound|renewal_due)|contact\.(created|stage_changed|replied))$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+router.post("/automation-events", safeHandler(async (req, res) => {
+  if (String((req as any).user?.silo ?? "") !== "BI") { res.status(400).json({ ok: false, error: "bi_only" }); return; }
+  const events = Array.isArray(req.body?.events) ? req.body.events.slice(0, 200) : [];
+  const { emitAutomationEvent } = await import("../modules/automation/automationEngine.js");
+  let accepted = 0;
+  const rejected: number[] = [];
+  for (const [i, ev] of events.entries()) {
+    const trigger = str(ev?.trigger);
+    const type = str(ev?.subject?.type);
+    const id = str(ev?.subject?.id);
+    if (!BI_EVENT.test(trigger) || !["application", "contact"].includes(type) || !UUID.test(id)) { rejected.push(i); continue; }
+    const data: Record<string, unknown> = {};
+    if (ev?.data && typeof ev.data === "object" && !Array.isArray(ev.data)) {
+      for (const [k, v] of Object.entries(ev.data as Record<string, unknown>).slice(0, 60)) {
+        if (!/^[a-z][a-z0-9_]{0,40}$/.test(k)) continue;
+        data[k] = typeof v === "string" ? v.slice(0, 500) : typeof v === "number" || typeof v === "boolean" || v === null ? v : Array.isArray(v) ? v.slice(0, 20).map((x) => String(x).slice(0, 60)) : null;
+      }
+    }
+    await emitAutomationEvent(trigger, {
+      silo: "BI",
+      applicationId: `bi-${type === "application" ? "app" : "contact"}:${id.toLowerCase()}`,
+      fromStage: str(ev?.from_stage) || null,
+      toStage: str(ev?.to_stage) || null,
+      data: { ...data, trigger, contact_tag: Array.isArray(data.tags) ? data.tags : [] },
+    });
+    accepted += 1;
+  }
+  res.json({ ok: true, accepted, rejected });
+}));
+
 // Staff directory for the BI sequence builder's assignee dropdown. Id and name
 // only — this is a picker, not a user export.
 // BF_SERVER_v968_PGI_REP_AGREEMENT - BI-Server has no SignNow account of its own. When staff add an outside PGI rep
