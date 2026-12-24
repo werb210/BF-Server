@@ -19,7 +19,7 @@ export function digestEmail(name: string, items: NextAction[], base: string): { 
   const subject = `${n} deal${n === 1 ? "" : "s"} need${n === 1 ? "s" : ""} a nudge today`;
   const rows = items.map((x) => `<li><a href="${base}/applications/${encodeURIComponent(x.applicationId)}"><strong>${esc(x.businessName || "Unnamed file")}</strong></a>`
     + `${x.stage ? ` (${esc(x.stage)})` : ""}<br>${esc(x.action)} - ${esc(x.reason)}</li>`).join("");
-  const html = `<p>Good morning ${esc(name || "")},</p><p>These files have stalled. Most urgent first:</p><ol>${rows}</ol><p><a href="${base}/dashboard">Open the portal</a></p>`;
+  const html = `<p>Good morning ${esc(name || "")},</p><p>These files have stalled. Most urgent first:</p><ol>${rows}</ol><p><a href="${base}/portal">Open the portal</a></p>`;
   const text = `Good morning ${name},\n\nThese files have stalled:\n\n` + items.map((x, i) => `${i + 1}. ${x.businessName || "Unnamed file"}${x.stage ? ` (${x.stage})` : ""}: ${x.action} - ${x.reason}`).join("\n");
   return { subject, html, text };
 }
@@ -47,7 +47,7 @@ export async function runStalledDigest(pool: Pick<Pool, "query">, now = new Date
   });
   const push = deps?.push ?? (async (userId: string, title: string, body: string) => {
     const { sendStaffAlert } = await import("../services/notifications/staffAlerts.js");
-    return sendStaffAlert({ userId, title, body, category: "TASK", type: "task_due", data: { url: "/dashboard" } as any }, { query: pool.query.bind(pool) as any });
+    return sendStaffAlert({ userId, title, body, category: "TASK", type: "task_due", data: { url: "/portal" } as any }, { query: pool.query.bind(pool) as any });
   });
   let sent = 0;
   for (const [userId, list] of byOwner) {
