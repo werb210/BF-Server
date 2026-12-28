@@ -233,6 +233,24 @@ router.post("/webhooks/twilio/sms-inbound", express.urlencoded({ extended: false
       void import("../modules/automation/automationEngine.js").then((m) => m.emitAutomationEvent({ trigger: "message.inbound", silo: contactSilo, contactId, data: { channel: "sms" } })).catch((err: any) => console.warn("[automation] emit failed", err?.message ?? String(err)));
     }
 
+    // BF_SERVER_CLIENT_STATUS_TEXT_v1 - "any update?" gets a true answer from the file straight away (and staff still
+    // see both messages in the conversation).
+    if (contactId && String(contactSilo ?? "BF").toUpperCase() === "BF") {
+      try {
+        const { statusAnswer } = await import("../services/clientStatusText.js");
+        const answer = await statusAnswer(pool as any, contactId, body);
+        if (answer) {
+          await pool.query(
+            `INSERT INTO communications_messages
+              (id, conversation_id, contact_id, channel, type, direction, status, body, from_number, to_number, phone_number, silo, staff_name, created_at)
+             VALUES (gen_random_uuid(), $1, $2, 'sms', 'sms', 'outbound', 'sent', $3, $4, $5, $5, 'BF', 'Maya (auto)', NOW())`,
+            [convId, contactId, answer, to || null, from]);
+          const xml = answer.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+          return res.type("text/xml").send(`<Response><Message>${xml}</Message></Response>`);
+        }
+      } catch (err) { logWarnSwallowed(err, "routes/smsInboundWebhook.ts:status_answer"); }
+    }
+
     return res.type("text/xml").send("<Response/>");
   } catch (err) {
     // #11 - an inbound message that fails to persist must not vanish silently.

@@ -53,3 +53,25 @@ describe("conversation checks", () => {
     expect(await checkConversation(bad, { source: "call", sourceId: "t-3", contactId: "x", silo: "BF", transcript })).toBeNull();
   });
 });
+
+import { vi } from "vitest";
+describe("Boreal Risk Management calls", () => {
+  it("compares with the PGI application on BI-Server and saves the flags there", async () => {
+    const posted: any[] = [];
+    vi.doMock("../../../engagement/notify.js", () => ({
+      getBi: async () => ({ data: { application_id: "22222222-2222-2222-2222-222222222222", facts: "PGI APPLICATION\nloan amount: $250,000" } }),
+      postBi: async (_p: string, b: any) => { posted.push(b); return { ok: true }; },
+    }));
+    const { checkConversation: check } = await import("../conversationChecks.js");
+    const db = { query: async (sql: string) => {
+      if (sql.includes("FROM conversation_checks WHERE source")) return { rows: [] };
+      if (sql.includes("SELECT phone, email FROM contacts")) return { rows: [{ phone: "4035550100", email: "a@b.com" }] };
+      return { rows: [], rowCount: 1 };
+    } };
+    const n = await check(db, { source: "call", sourceId: "t-bi", contactId: "11111111-1111-1111-1111-111111111111", silo: "BI", transcript },
+      { ask: async () => JSON.stringify({ flags: [{ topic: "Revenue", said: "around eighty thousand a month", on_file: "$500,000 a year", source: "application" }] }) });
+    expect(n).toBe(1);
+    expect(posted[0]).toMatchObject({ application_id: "22222222-2222-2222-2222-222222222222", source: "call", source_id: "t-bi" });
+    vi.doUnmock("../../../engagement/notify.js");
+  });
+});
