@@ -130,16 +130,33 @@ export async function checkConversation(
     if (text.length < 200) return null;
     const done = await db.query(`SELECT 1 FROM conversation_checks WHERE source = $1 AND source_id = $2`, [c.source, c.sourceId]);
     if (done.rows.length) return null;
-    const appId = await applicationForContact(db, c.contactId, c.silo);
-    if (!appId) return null;
-    const facts = await factsOnFile(db, appId);
-    if (!facts) return null;
+    // BF_SERVER_CONVERSATION_CHECKS_BI_v1 - Boreal Risk Management calls run through this dialer, but the PGI
+    // application lives on BI-Server: the facts come from there and the flags are saved there (and noted here, once).
+    const bi = String(c.silo ?? "").toUpperCase() === "BI";
+    let appId: string | null;
+    let facts: string | null;
+    if (bi) {
+      const who = c.contactId ? (await db.query(`SELECT phone, email FROM contacts WHERE id::text = $1`, [c.contactId])).rows[0] : null;
+      if (!who) return null;
+      const { getBi } = await import("../../engagement/notify.js");
+      const r = await getBi(`/conversation-facts?phone=${encodeURIComponent(String(who.phone ?? ""))}&email=${encodeURIComponent(String(who.email ?? ""))}`);
+      appId = r?.data?.application_id ? `bi:${r.data.application_id}` : null;
+      facts = typeof r?.data?.facts === "string" ? r.data.facts : null;
+    } else {
+      appId = await applicationForContact(db, c.contactId, c.silo);
+      facts = appId ? await factsOnFile(db, appId) : null;
+    }
+    if (!appId || !facts) return null;
     const raw = await (deps.ask ?? defaultAsk)(CHECK_SYSTEM_PROMPT, `FACTS ON FILE\n${facts}\n\nTRANSCRIPT\n${text.slice(0, MAX_TRANSCRIPT)}`);
     const flags = parseFlags(raw, text);
     await db.query(
       `INSERT INTO conversation_checks (application_id, contact_id, silo, source, source_id, source_at, flags)
        VALUES ($1, $2::uuid, $3, $4, $5, $6, $7::jsonb) ON CONFLICT (source, source_id) DO NOTHING`,
       [appId, c.contactId, (c.silo ?? "BF").toUpperCase(), c.source, c.sourceId, c.at ?? null, JSON.stringify(flags)]);
+    if (bi) {
+      const { postBi } = await import("../../engagement/notify.js");
+      await postBi("/conversation-checks", { application_id: appId.slice(3), source: c.source, source_id: c.sourceId, source_at: c.at ? new Date(c.at).toISOString() : null, flags });
+    }
     return flags.length;
   } catch (err) {
     console.error(JSON.stringify({ event: "conversation_check_failed", source: c.source, sourceId: c.sourceId, message: err instanceof Error ? err.message : String(err) }));
