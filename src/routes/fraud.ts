@@ -25,6 +25,7 @@ import { fraudProviders, providerStatus } from "../fraud/providers/index.js";
 import { watchlistReady } from "../fraud/watchlist.js";
 import { postToOps } from "../fraud/opsLink.js";
 import { SCANNED_DOCUMENT_SQL } from "../fraud/documents.js"; // BF_SERVER_v953_SCAN_IDENTITY_PHOTOS
+import { listConversationChecks } from "../services/consistency/conversationChecks.js"; // BF_SERVER_CONVERSATION_CHECKS_v1
 
 export const FRAUD_COMPANY_NAME = "Boreal Financial";
 
@@ -47,6 +48,26 @@ async function appInSilo(id: string, res: any): Promise<AppRow | null> {
   );
   return (r.rows[0] as AppRow | undefined) ?? null;
 }
+
+// BF_SERVER_CONVERSATION_CHECKS_v1 - "Things to double-check from calls": staff only, never in the score or package.
+router.get("/applications/:id/conversation-checks", ...staff, safeHandler(async (req: any, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const app = await appInSilo(String(req.params.id), res);
+  if (!app) return res.status(404).json({ ok: false, error: "not_found" });
+  res.json({ ok: true, data: await listConversationChecks(db(), app.id) });
+}));
+router.post("/applications/:id/conversation-checks/:checkId/reviewed", ...staff, safeHandler(async (req: any, res) => {
+  const app = await appInSilo(String(req.params.id), res);
+  if (!app) return res.status(404).json({ ok: false, error: "not_found" });
+  const done = req.body?.reviewed !== false;
+  const uid = userIdOf(req);
+  const r = await db().query(
+    `UPDATE conversation_checks SET reviewed_at = CASE WHEN $3 THEN now() ELSE NULL END,
+            reviewed_by = CASE WHEN $3 AND $4 ~* '^[0-9a-f-]{36}$' THEN $4::uuid ELSE NULL END
+      WHERE id::text = $1 AND application_id = $2 RETURNING id`, [String(req.params.checkId), app.id, done, uid]);
+  if (!r.rows.length) return res.status(404).json({ ok: false, error: "not_found" });
+  res.json({ ok: true });
+}));
 
 router.get("/applications/:id", ...staff, safeHandler(async (req: any, res) => {
   res.setHeader("Cache-Control", "no-store");
