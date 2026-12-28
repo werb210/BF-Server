@@ -5,6 +5,7 @@
 // intel keeps its transcript and simply gets retried on the next tick.
 import type { Pool } from "pg";
 import { askAI } from "../../modules/ai/openai.service.js";
+import { checkConversation } from "../consistency/conversationChecks.js"; // BF_SERVER_CONVERSATION_CHECKS_v1
 // BF_SERVER_v890_MAYA_LENDER_UPDATES
 import { cleanProfileUpdates, lenderPromptSection, loadLenderSnapshot, meetingLenderId, type LenderSnapshot, type ProfileUpdate } from "./lenderProfileUpdates.js";
 
@@ -166,6 +167,10 @@ export async function runMeetingIntel(pool: Pool): Promise<void> {
         [row.id, intel.summary, JSON.stringify(intel.tasks), JSON.stringify(intel.profile_updates)],
       );
       console.log("[meeting-intel] summarized", { id: row.id, tasks_created: created, profile_updates: intel.profile_updates.length });
+      // BF_SERVER_CONVERSATION_CHECKS_v1 - client meetings only (a lender meeting has no application to compare).
+      if (row.contact_id && !row.lender_id) {
+        await checkConversation(pool as any, { source: "meeting", sourceId: row.id, contactId: row.contact_id, silo: row.silo, transcript: vttToPlainText(row.transcript_text), at: new Date() });
+      }
     } catch (err) {
       console.error("[meeting-intel] failed", {
         id: row.id,

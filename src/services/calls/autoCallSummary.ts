@@ -12,12 +12,15 @@
 // automatically; the dialer offers each with an Add button.
 import { pool } from "../../db.js";
 import { askAI } from "../../modules/ai/openai.service.js";
+import { checkConversation } from "../consistency/conversationChecks.js"; // BF_SERVER_CONVERSATION_CHECKS_v1
 
 type Query = (sql: string, params: unknown[]) => Promise<{ rows: any[] }>;
 export type SummaryDeps = {
   query: Query;
   ask: (transcript: string) => Promise<string>;
   suggest?: (transcript: string) => Promise<string>;
+  /** BF_SERVER_CONVERSATION_CHECKS_v1 - compares what was said with the file; never throws. */
+  check?: (row: { transcript_id: string; contact_id: string | null; silo: string | null }, transcript: string) => Promise<unknown>;
 };
 
 export type SuggestedTask = { title: string; type: "CALL" | "EMAIL" | "SMS" | "TODO"; dueInDays: number };
@@ -65,6 +68,7 @@ function defaultDeps(): SummaryDeps {
       { role: "system", content: SUGGEST_SYSTEM_PROMPT },
       { role: "user", content: `Call transcript:\n${transcript.slice(0, 6000)}` },
     ]),
+    check: (row, transcript) => checkConversation(pool as any, { source: "call", sourceId: row.transcript_id, contactId: row.contact_id, silo: row.silo, transcript, at: new Date() }),
   };
 }
 
@@ -146,6 +150,7 @@ export async function summarizeCompletedTranscript(
         }));
       }
     }
+    if (deps.check) await deps.check(row, String(row.full_text)).catch(() => undefined); // logs its own failures
     return "saved";
   } catch (err) {
     console.error(JSON.stringify({
