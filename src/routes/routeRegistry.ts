@@ -187,6 +187,8 @@ import diagnosticsRoutes from "./diagnostics.js";
 import { createMountTracker } from "./_canonicalMount.js";
 import { siloMiddleware } from "../middleware/silo.js";
 import fraudRoutes from "./fraud.js"; // BF_SERVER_v846_FRAUD
+import lenderReplyRoutes from "./lenderReplies.js"; // BF_SERVER_LENDER_REPLY_READER_v1
+import replyDraftRoutes from "./replyDrafts.js"; // BF_SERVER_REPLY_DRAFTS_v1
 import retentionRoutes from "./retention.js"; // BF_SERVER_v855_RETENTION
 import activeContractsRoutes from "./activeContracts.js"; // BF_SERVER_v864_ACTIVE_CONTRACTS
 import ksCrmRoutes from "./ksCrm.js"; // BF_SERVER_v850_KS_CRM
@@ -452,6 +454,8 @@ export const API_ROUTE_MOUNTS: ApiRouteMount[] = [
   { path: "/broker-imports", router: brokerImportRoutes }, // BF_SERVER_BLOCK_v521_BROKER_IMPORT
   { path: "/templates", router: templatesRoutes }, // v693
   { path: "/fraud", router: fraudRoutes }, // BF_SERVER_v846_FRAUD - staff fraud checks; settings Admin only
+  { path: "/reply-drafts", router: replyDraftRoutes }, // BF_SERVER_REPLY_DRAFTS_v1 - Maya drafts replies in your voice (never sends)
+  { path: "/lender-replies", router: lenderReplyRoutes }, // BF_SERVER_LENDER_REPLY_READER_v1 - what Maya read in lender emails
   { path: "/retention", router: retentionRoutes }, // BF_SERVER_v855_RETENTION - staff status; Admin holds and report
   { path: "/active-contracts", router: activeContractsRoutes }, // BF_SERVER_v864_ACTIVE_CONTRACTS - contracts, renewals, compensation
   { path: "/ks/crm", router: ksCrmRoutes }, // BF_SERVER_v850_KS_CRM - KS-Ops ingest (X-KS-Ops-Key) + Keystone pipeline
@@ -502,6 +506,7 @@ export const RECORD_GUARDED_MOUNTS: Record<string, GuardRule[]> = {
   "/application-origin": APP_FIRST,
   "/banking": [{ pattern: /^\/applications\/([^/]+)(?:\/|$)/, kind: "application" }],
   "/fraud": [{ pattern: /^\/applications\/([^/]+)(?:\/|$)/, kind: "application" }],
+  "/lender-replies": [{ pattern: /^\/applications\/([^/]+)(?:\/|$)/, kind: "application" }],
   "/retention": [{ pattern: /^\/applications\/([^/]+)(?:\/|$)/, kind: "application" }],
   "/kyc": [{ pattern: /^\/applications\/([^/]+)(?:\/|$)/, kind: "application" }], // BF_SERVER_v872_KYC
   "/forecast": [{ pattern: /^\/applications\/([^/]+)(?:\/|$)/, kind: "application" }], // BF_SERVER_v872_FORECAST

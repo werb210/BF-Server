@@ -272,6 +272,22 @@ router.get(
   })
 );
 
+// BF_SERVER_PRE_CALL_BRIEF_v1 - the brief and questions to ask, before dialing. ?contactId= or ?phone=
+router.get(
+  "/brief",
+  requireAuth,
+  requireAuthorization({ roles: [ROLES.ADMIN, ROLES.STAFF] }),
+  safeHandler(async (req: any, res: any) => {
+    const contactId = toStringSafe(req.query.contactId);
+    const phone = toStringSafe(req.query.phone);
+    if (contactId && !uuidSchema.safeParse(contactId).success) throw new AppError("validation_error", "Invalid contactId.", 400);
+    if (!contactId && !phone) throw new AppError("validation_error", "contactId or phone is required.", 400);
+    const { preCallBrief } = await import("../services/calls/preCallBrief.js");
+    const { pool } = await import("../db.js");
+    res.status(200).json(ok(await preCallBrief(pool as any, { contactId: contactId || null, phone: phone || null }, String(getSilo(res) ?? "BF")), req.rid));
+  })
+);
+
 // BF_SERVER_AUTO_CALL_SUMMARY_v245 - dialer polls this after a call ends.
 router.get(
   "/summary",

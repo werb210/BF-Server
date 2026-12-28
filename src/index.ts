@@ -516,6 +516,16 @@ export async function start(): Promise<void> {
     try { const w = startStalledDealsDigest(pool); workerStops.push(w.stop); console.log("[startup] stalled-deals digest started"); }
     catch (err) { console.error("[startup] stalled-deals digest failed to start:", err); }
 
+    // BF_SERVER_MAYA_PRODUCTIVITY_v1 - document chaser, repeat-funding spotter, Monday 8 am briefing.
+    const { startMayaProductivity } = await import("./workers/mayaProductivity.js");
+    try { const w = startMayaProductivity(pool); workerStops.push(w.stop); console.log("[startup] maya-productivity worker started"); }
+    catch (err) { console.error("[startup] maya-productivity worker failed to start:", err); }
+
+    // BF_SERVER_LENDER_REPLY_READER_v1 - lender emails move the deal on.
+    const { startLenderReplyWorker } = await import("./workers/lenderReplyWorker.js");
+    try { const w = startLenderReplyWorker(pool); workerStops.push(w.stop); console.log("[startup] lender-replies worker started"); }
+    catch (err) { console.error("[startup] lender-replies worker failed to start:", err); }
+
     // BF_SERVER_BI_HANDOFF_RETRY_v397 - retry PGI handoffs that failed at submit time.
     try {
       const { startBiHandoffRetryWorker } = await import("./services/biHandoffRetry.js");
