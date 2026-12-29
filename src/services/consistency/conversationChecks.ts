@@ -117,7 +117,21 @@ export async function applicationForContact(db: Q, contactId: string | null, sil
   return r.rows[0]?.id ?? null;
 }
 
-const defaultAsk = (system: string, user: string) => askAI([{ role: "system", content: system }, { role: "user", content: user }]);
+/** BF_SERVER_LIVE_CALL_PROMPTS_v1 - the file a contact's call is compared with: BF here, Boreal Risk Management on
+ *  BI-Server (appId "bi:<id>"). Nulls when there is no file. */
+export async function loadFacts(db: Q, contactId: string | null, silo: string | null): Promise<{ appId: string | null; facts: string | null }> {
+  if (String(silo ?? "").toUpperCase() === "BI") {
+    const who = contactId ? (await db.query(`SELECT phone, email FROM contacts WHERE id::text = $1`, [contactId])).rows[0] : null;
+    if (!who) return { appId: null, facts: null };
+    const { getBi } = await import("../../engagement/notify.js");
+    const r = await getBi(`/conversation-facts?phone=${encodeURIComponent(String(who.phone ?? ""))}&email=${encodeURIComponent(String(who.email ?? ""))}`);
+    return { appId: r?.data?.application_id ? `bi:${r.data.application_id}` : null, facts: typeof r?.data?.facts === "string" ? r.data.facts : null };
+  }
+  const appId = await applicationForContact(db, contactId, silo);
+  return { appId, facts: appId ? await factsOnFile(db, appId) : null };
+}
+
+export const defaultAsk = (system: string, user: string) => askAI([{ role: "system", content: system }, { role: "user", content: user }]);
 
 /** Checks one call or meeting once. Never throws; returns how many flags were saved (null when not checked). */
 export async function checkConversation(
@@ -133,19 +147,7 @@ export async function checkConversation(
     // BF_SERVER_CONVERSATION_CHECKS_BI_v1 - Boreal Risk Management calls run through this dialer, but the PGI
     // application lives on BI-Server: the facts come from there and the flags are saved there (and noted here, once).
     const bi = String(c.silo ?? "").toUpperCase() === "BI";
-    let appId: string | null;
-    let facts: string | null;
-    if (bi) {
-      const who = c.contactId ? (await db.query(`SELECT phone, email FROM contacts WHERE id::text = $1`, [c.contactId])).rows[0] : null;
-      if (!who) return null;
-      const { getBi } = await import("../../engagement/notify.js");
-      const r = await getBi(`/conversation-facts?phone=${encodeURIComponent(String(who.phone ?? ""))}&email=${encodeURIComponent(String(who.email ?? ""))}`);
-      appId = r?.data?.application_id ? `bi:${r.data.application_id}` : null;
-      facts = typeof r?.data?.facts === "string" ? r.data.facts : null;
-    } else {
-      appId = await applicationForContact(db, c.contactId, c.silo);
-      facts = appId ? await factsOnFile(db, appId) : null;
-    }
+    const { appId, facts } = await loadFacts(db, c.contactId, c.silo);
     if (!appId || !facts) return null;
     const raw = await (deps.ask ?? defaultAsk)(CHECK_SYSTEM_PROMPT, `FACTS ON FILE\n${facts}\n\nTRANSCRIPT\n${text.slice(0, MAX_TRANSCRIPT)}`);
     const flags = parseFlags(raw, text);

@@ -62,9 +62,34 @@ router.post("/recording/status", twilioWebhookValidation, safeHandler(async (req
       console.warn("vi_trigger_failed", { conf: conf.id, recSid, message: e?.message }),
     );
   }
+  // BF_SERVER_LIVE_CALL_PROMPTS_v1 - a plain <Dial> call (inbound line, staff-app outbound) has no conference leg to
+  // put <Transcription> on, so live transcription starts here, on the recorded call, once recording begins.
+  if (status === "in-progress" && /^(rx|ob|wb)_/.test(confFriendly)) {
+    const callSid = String(req.body?.CallSid ?? "").trim();
+    if (callSid) void startLiveTranscription(callSid, confFriendly, (conf as any).direction === "inbound" ? "inbound_track" : "outbound_track");
+  }
   await notifyConferenceState(conf.id, "recording.update", { recSid, status, url, dur });
   return res.status(200).send("");
 }));
+
+/** Twilio's live transcription on a call already in progress. Best-effort: a failure only means no live prompts. */
+export async function startLiveTranscription(callSid: string, friendly: string, clientTrack: "inbound_track" | "outbound_track"): Promise<void> {
+  try {
+    const { liveTranscriptionEnabled } = await import("./conferenceWebhooks.js");
+    if (!liveTranscriptionEnabled()) return;
+    const sid = process.env.TWILIO_ACCOUNT_SID;
+    if (!sid || !/^CA[0-9a-f]{32}$/i.test(callSid)) return;
+    const { getPublicBaseUrl } = await import("../voice/twilioClient.js");
+    const cb = `${getPublicBaseUrl()}/api/webhooks/twilio/transcription/event?conf=${encodeURIComponent(friendly)}&ct=${clientTrack}`;
+    await (getTwilio() as any).request({
+      method: "post",
+      uri: `https://api.twilio.com/2010-04-01/Accounts/${sid}/Calls/${callSid}/Transcriptions.json`,
+      data: { StatusCallbackUrl: cb, Track: clientTrack, PartialResults: "false" },
+    });
+  } catch (err) {
+    console.warn("[live_transcription] could not start", { friendly, message: err instanceof Error ? err.message : String(err) });
+  }
+}
 
 async function triggerVoiceIntelligence(conferenceId: string, recordingSid: string) {
   const serviceSid = process.env.VOICE_INTELLIGENCE_SERVICE_SID;

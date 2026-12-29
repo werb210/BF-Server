@@ -200,12 +200,19 @@ export async function withDisplayNames<T extends { kind?: string | null; identit
 }
 
 export async function notifyConferenceState(conferenceId: string, ..._extras: any[]): Promise<void> {
-  void _extras;
   const c = await getConference(conferenceId);
   if (!c) return;
   const parts = await withDisplayNames(await listParticipants(conferenceId));
-  if (c.created_by_user_id) __pub(c.created_by_user_id, "conference.update", { conference: c, participants: parts });
   const staffIds = parts.filter(p => p.kind === "staff" && p.identity).map(p => p.identity as string);
+  // BF_SERVER_LIVE_CALL_PROMPTS_v1 - a named event (transcript.live, recording.update, ...) was dropped here, so the
+  // dialer's live transcript never arrived. It goes to the call's staff as well as the usual conference.update.
+  const [event, data] = _extras;
+  if (typeof event === "string" && event && event !== "conference.update") {
+    const ids = [...new Set([...(c.created_by_user_id ? [c.created_by_user_id] : []), ...staffIds])];
+    if (ids.length) __pubMany(ids, event, { conferenceId, ...(data && typeof data === "object" ? data : {}) });
+    if (event.startsWith("transcript.") || event === "call.prompt") return; // no full conference refresh per line
+  }
+  if (c.created_by_user_id) __pub(c.created_by_user_id, "conference.update", { conference: c, participants: parts });
   if (staffIds.length > 0) __pubMany(staffIds, "conference.update", { conference: c, participants: parts });
 }
 
