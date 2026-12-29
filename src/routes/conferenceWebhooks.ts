@@ -25,9 +25,14 @@ import { safeHandler } from "../middleware/safeHandler.js"; // BF_SERVER_v789_SA
 // with both_tracks => staff inbound + caller (conference mix) outbound, so the
 // conversation is transcribed once. Events POST to the existing
 // /transcription/event handler, which emits transcript.live over SSE.
+// BF_SERVER_LIVE_CALL_PROMPTS_v1 (Todd 2026-12-29) - on by default now (live prompts need it); ENABLE_LIVE_TRANSCRIPTION
+// = "false" still turns it off without a redeploy. Only when calls are recorded, since that is what the caller is told.
+export function liveTranscriptionEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.ENABLE_LIVE_TRANSCRIPTION !== "false" && env.ENABLE_CALL_RECORDING !== "false";
+}
 export function injectLiveTranscription(twiml: string, base: string, conf: string, isCallerLeg: boolean): string {
-  if (process.env.ENABLE_LIVE_TRANSCRIPTION !== "true" || isCallerLeg) return twiml;
-  const txUrl = `${base}/api/webhooks/twilio/transcription/event?conf=${encodeURIComponent(conf)}`;
+  if (!liveTranscriptionEnabled() || isCallerLeg) return twiml;
+  const txUrl = `${base}/api/webhooks/twilio/transcription/event?conf=${encodeURIComponent(conf)}&amp;ct=outbound_track`;
   const startTx = `<Start><Transcription statusCallbackUrl="${txUrl}" track="both_tracks" partialResults="true"/></Start>`;
   return twiml.replace("<Response>", `<Response>${startTx}`);
 }

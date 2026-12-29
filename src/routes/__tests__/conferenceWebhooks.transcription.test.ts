@@ -18,7 +18,13 @@ describe("injectLiveTranscription", () => {
     expect(out).toContain('track="both_tracks"');
   });
 
+  it("is on by default (BF_SERVER_LIVE_CALL_PROMPTS_v1) and says which track is the client", () => {
+    const out = injectLiveTranscription(TWIML, BASE, "test-conf", false);
+    expect(out).toContain("ct=outbound_track");
+  });
+
   it("does nothing when the flag is off", () => {
+    process.env.ENABLE_LIVE_TRANSCRIPTION = "false";
     const out = injectLiveTranscription(TWIML, BASE, "test-conf", false);
     expect(out).toBe(TWIML);
   });
