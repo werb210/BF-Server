@@ -177,6 +177,7 @@ import publicApiRoutes from "../publicApi/router.js";
 import { scopedAssistantRequest } from "../visibility/scopedDb.js";
 import { recordGuard, type GuardRule } from "../visibility/recordGuard.js";
 import mayaStaffInsightsRouter from "./mayaStaffInsights.js"; // BF_SERVER_MAYA_INSIGHTS_v655
+import mayaVoiceRouter from "./mayaVoice.js"; // BF_SERVER_MAYA_VOICE_v1
 import mayaStaffAdsRouter from "./mayaStaffAds.js"; // BF_SERVER_MAYA_ADS_v683
 import mayaStaffAdsInsightsRouter from "./mayaStaffAdsInsights.js"; // BF_SERVER_MAYA_ADS_TOOLS_v712
 import mayaClientChecklistRouter from "./mayaClientChecklist.js"; // BF_SERVER_v817_MAYA - client Maya reads the portal's own to-do list
@@ -295,6 +296,7 @@ combinedMayaRoutes.use(mayaAdminStubs);
 // BF_SERVER_BLOCK_v214_MAYA_STAFF_PIPELINE_QUERY_v1
 combinedMayaRoutes.use(mayaStaffRouter);
 combinedMayaRoutes.use(mayaStaffInsightsRouter);
+combinedMayaRoutes.use(mayaVoiceRouter); // BF_SERVER_MAYA_VOICE_v1 - stage moves and SMS by spoken yes, BI find/note
 combinedMayaRoutes.use(mayaStaffAdsRouter); // BF_SERVER_MAYA_ADS_v683
 combinedMayaRoutes.use(mayaStaffAdsInsightsRouter); // BF_SERVER_MAYA_ADS_TOOLS_v712
 combinedMayaRoutes.use(mayaClientChecklistRouter); // BF_SERVER_v817_MAYA - POST /api/maya/client-checklist (service JWT, owner phone)
