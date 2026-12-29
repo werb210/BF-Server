@@ -28,7 +28,7 @@ export function isAutoReply(subject: string, body: string, headers: MailHeader[]
   const opening = String(body ?? "").replace(/\r/g, "").replace(/\s+/g, " ").trim().slice(0, 600);
   return AUTO_BODY.test(opening);
 }
-const LEFT = /\b(no longer (with|employed|at|working)|(have|has) (retired|left)|transitioned into retirement|last day (of employment )?(with|at|is|was)|is retired|left the (company|bank|firm))\b/i;
+const LEFT = /\b(no longer (with|employed|at|working|associated|affiliated|part of)|(have|has) (retired|left)|transitioned into retirement|last day (of employment )?(with|at|is|was)|is retired|left the (company|bank|firm))\b/i;
 const EMAIL = /[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const GENERIC = /^(no-?reply|do-?not-?reply|postmaster|mailer-daemon|unsubscribe|privacy|compliance|webmaster)@/i;
 const PHONE = /(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/;
