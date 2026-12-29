@@ -210,6 +210,19 @@ export async function notifyConferenceState(conferenceId: string, ..._extras: an
   if (typeof event === "string" && event && event !== "conference.update") {
     const ids = [...new Set([...(c.created_by_user_id ? [c.created_by_user_id] : []), ...staffIds])];
     if (ids.length) __pubMany(ids, event, { conferenceId, ...(data && typeof data === "object" ? data : {}) });
+    if (event === "call.prompt" && ids.length) { // BF_SERVER_DIALER_LIVE_PROMPTS_v1 - for the iPhone dialer, which polls
+      // A direct line rings a staff member by their Twilio identity; their logins are by user id.
+      let users: string[] = [];
+      try {
+        const { pool } = await import("../db.js");
+        users = (await pool.query(`SELECT user_id::text AS id FROM staff_presence WHERE twilio_identity = ANY($1::text[])`, [ids])).rows.map((r: any) => r.id);
+      } catch (err) {
+        console.warn("[live_prompts] identity lookup failed", { message: err instanceof Error ? err.message : String(err) });
+      }
+      const { rememberPrompts } = await import("../services/consistency/liveCallPrompts.js");
+      rememberPrompts([...ids, ...users], data);
+      if (users.length) __pubMany(users.filter((u) => !ids.includes(u)), event, { conferenceId, ...(data && typeof data === "object" ? data : {}) });
+    }
     if (event.startsWith("transcript.") || event === "call.prompt") return; // no full conference refresh per line
   }
   if (c.created_by_user_id) __pub(c.created_by_user_id, "conference.update", { conference: c, participants: parts });

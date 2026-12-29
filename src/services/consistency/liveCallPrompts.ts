@@ -97,3 +97,25 @@ export async function onLiveLine(
 export function endLiveCall(conferenceId: string): void {
   calls.delete(conferenceId);
 }
+
+// BF_SERVER_DIALER_LIVE_PROMPTS_v1 - the iPhone dialer has no live event stream, so it asks every few seconds during a
+// call. Prompts are kept per staff member for 15 minutes (memory only, like the calls themselves).
+const KEEP_MS = 15 * 60 * 1000;
+type Kept = { at: number; prompt: Record<string, unknown> };
+const byUser = new Map<string, Kept[]>();
+
+export function rememberPrompts(userIds: string[], data: unknown, now = Date.now()): void {
+  const prompts = Array.isArray((data as { prompts?: unknown })?.prompts) ? ((data as { prompts: Record<string, unknown>[] }).prompts) : [];
+  if (!prompts.length) return;
+  for (const id of new Set(userIds)) {
+    const list = (byUser.get(id) ?? []).filter((k) => now - k.at < KEEP_MS);
+    for (const p of prompts) list.push({ at: now, prompt: p });
+    byUser.set(id, list.slice(-30));
+  }
+  if (byUser.size > 500) for (const [k, v] of byUser) if (!v.some((x) => now - x.at < KEEP_MS)) byUser.delete(k);
+}
+
+/** This staff member's prompts newer than `since` (ms), oldest first. */
+export function promptsFor(userId: string, since: number, now = Date.now()): Array<Record<string, unknown> & { at: string }> {
+  return (byUser.get(userId) ?? []).filter((k) => k.at > since && now - k.at < KEEP_MS).map((k) => ({ ...k.prompt, at: new Date(k.at).toISOString() }));
+}
