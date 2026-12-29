@@ -57,3 +57,14 @@ describe("BF_SERVER_LIVE_CALL_PROMPTS_v1", () => {
     expect(promptText({ topic: "t", said: "x", on_file: "y", source: "bank statements", severity: "check" })).toBe('They said "x" - the bank statements says y.');
   });
 });
+
+import { rememberPrompts, promptsFor } from "../liveCallPrompts.js";
+describe("BF_SERVER_DIALER_LIVE_PROMPTS_v1", () => {
+  it("keeps prompts per staff member for the dialer to poll", () => {
+    rememberPrompts(["u1", "u2"], { prompts: [{ text: "ask about revenue" }] }, 1_000_000);
+    expect(promptsFor("u1", 0, 1_000_100)).toHaveLength(1);
+    expect(promptsFor("u1", 1_000_000, 1_000_100)).toHaveLength(0);
+    expect(promptsFor("u3", 0, 1_000_100)).toHaveLength(0);
+    expect(promptsFor("u2", 0, 1_000_000 + 16 * 60 * 1000)).toHaveLength(0);
+  });
+});

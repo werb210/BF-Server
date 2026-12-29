@@ -272,6 +272,21 @@ router.get(
   })
 );
 
+// BF_SERVER_DIALER_LIVE_PROMPTS_v1 - live "ask about this" prompts for the iPhone dialer, which asks every few seconds
+// during a call. ?since= is milliseconds (the newest "at" it already has).
+router.get(
+  "/live-prompts",
+  requireAuth,
+  requireAuthorization({ roles: [ROLES.ADMIN, ROLES.STAFF] }),
+  safeHandler(async (req: any, res: any) => {
+    const since = Number(toStringSafe(req.query.since)) || 0;
+    const userId = String(req.user?.userId ?? req.user?.id ?? "");
+    const { promptsFor } = await import("../services/consistency/liveCallPrompts.js");
+    res.setHeader("Cache-Control", "no-store");
+    res.status(200).json(ok({ prompts: userId ? promptsFor(userId, since) : [] }, req.rid));
+  })
+);
+
 // BF_SERVER_PRE_CALL_BRIEF_v1 - the brief and questions to ask, before dialing. ?contactId= or ?phone=
 router.get(
   "/brief",
