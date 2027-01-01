@@ -47,6 +47,7 @@ export function fakeIntuit(handlers: Handler[] = []) {
     (c) => (c.method === "POST" && c.path.endsWith("/invoice") && c.body?.sparse
       ? { body: { Invoice: { Id: "130", DocNumber: "1042", SyncToken: "4", TotalAmt: c.body.Line[0].Amount, Balance: c.body.Line[0].Amount, CustomerRef: { value: "58" } } } } : undefined),
     (c) => (c.method === "POST" && c.path.endsWith("/payment") ? { body: { Payment: { Id: "200" } } } : undefined),
+    (c) => (c.method === "POST" && /\/invoice\/\d+\/send$/.test(c.path) ? { body: { Invoice: { Id: c.path.split("/").slice(-2)[0], EmailStatus: "EmailSent" } } } : undefined),
     (c) => (/\/companyinfo\//.test(c.path) ? { body: { CompanyInfo: { CompanyName: "Boreal Sandbox Co" } } } : undefined),
   ];
   const fetchImpl = async (url: string, init: { method?: string; body?: string } = {}) => {
