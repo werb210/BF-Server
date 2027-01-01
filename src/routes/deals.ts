@@ -46,7 +46,16 @@ router.put("/applications/:id/close", ...staff, safeHandler(async (req: any, res
   if (!(await siloOk(req, res, id))) return;
   let input;
   try { input = parseClose(req.body); } catch (err) { return bad(res, (err as Error).message); }
+  // BF_SERVER_QBO_CLIENT_INVOICE_v1 - no signed broker agreement with the lender: the client pays Boreal, so the fee is required.
+  const { lenderHasBrokerAgreement, CLIENT_KINDS } = await import("../services/quickbooks/feeInvoices.js");
+  const lender = await lenderHasBrokerAgreement(pool as any, id, { lenderId: input.lender_id, lenderName: input.lender_name });
+  const clientFee = input.lines.filter((l) => (CLIENT_KINDS as readonly string[]).includes(l.kind)).reduce((a, l) => a + (l.expected_amount ?? 0), 0);
+  if (lender.has === false && !(clientFee > 0)) {
+    return bad(res, `${lender.lenderName ?? "This lender"} has no signed broker agreement, so the client pays Boreal directly. Enter the client's broker fee before closing.`);
+  }
   const saved = await saveClose(pool as any, id, input, me(req));
+  // A file already Funded whose fee was added or changed before the invoice went out: invoice it now.
+  (await import("../services/quickbooks/qboHooks.js")).queueQboFeeInvoice(id, "close_saved");
   void import("../activeContracts/repo.js")
     .then((m) => m.createContractFromApplication(pool as any, id))
     .catch((err) => console.warn("[deal-close] active contract not created yet (the sweep retries)", err instanceof Error ? err.message : String(err)));
@@ -65,9 +74,22 @@ router.post("/lines/:id/received", ...staff, safeHandler(async (req: any, res: a
   const on = String(req.body?.on ?? today()).slice(0, 10);
   if (!Number.isFinite(amount) || amount <= 0) return bad(res, "Enter the amount received.");
   if (!DATE.test(on)) return bad(res, "Enter the date it was received.");
+  // BF_SERVER_QBO_CLIENT_INVOICE_v1 - the client's wire: record it against the QuickBooks invoice first, so the books match.
+  const kind = (await pool.query(`SELECT kind FROM deal_revenue_lines WHERE id::text = $1 LIMIT 1`, [String(req.params.id)])).rows[0]?.kind;
+  let quickbooks: { paymentId: string; balance: number } | null = null;
+  const { CLIENT_KINDS, recordWirePayment } = await import("../services/quickbooks/feeInvoices.js");
+  if ((CLIENT_KINDS as readonly string[]).includes(String(kind))) {
+    const reference = typeof req.body?.reference === "string" && req.body.reference.trim() ? req.body.reference.trim() : null;
+    try {
+      quickbooks = await recordWirePayment(appId, amount, on, reference);
+    } catch (err) {
+      console.error({ event: "qbo_fee_wire_failed", applicationId: appId, message: (err as Error)?.message });
+      return res.status(502).json({ error: "quickbooks_failed", message: "QuickBooks did not take the payment, so nothing was marked received. " + String((err as Error)?.message ?? "").slice(0, 300) });
+    }
+  }
   const line = await markReceived(pool as any, String(req.params.id), amount, on);
   if (!line) return bad(res, "This line was clawed back or written off.", 409);
-  res.json({ ok: true, line });
+  res.json({ ok: true, line, quickbooks });
 }));
 
 router.post("/lines/:id/clawback", ...staff, safeHandler(async (req: any, res: any) => {

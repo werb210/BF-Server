@@ -85,6 +85,16 @@ export async function suggestClose(q: Q, applicationId: string): Promise<CloseIn
     if (rev.spread) lines.push({ kind: "spread", description: "Rate difference over the term", basis: "flat", percent: null, expected_amount: rev.spread });
     if (rev.lender_commission && !lines.some((l) => l.kind === "lender_commission")) lines.push({ kind: "lender_commission", description: "Lender commission", basis: "flat", percent: null, expected_amount: rev.lender_commission });
   }
+  // BF_SERVER_QBO_CLIENT_INVOICE_v1 - no signed broker agreement with the lender: the client pays Boreal, 2% unless changed.
+  if (!lines.some((l) => l.kind === "client_fee" || l.kind === "setup_fee")) {
+    try {
+      const { lenderHasBrokerAgreement } = await import("../services/quickbooks/feeInvoices.js");
+      const lender = await lenderHasBrokerAgreement(q as any, applicationId, { lenderId: app.lender_id ?? null, lenderName: offer?.lender_name ?? null });
+      if (lender.has === false && funded > 0) lines.push({ kind: "client_fee", description: "Broker fee (2% of funding)", basis: "percent", percent: 2, expected_amount: r2(funded * 2 / 100) });
+    } catch (err) {
+      console.warn("[deal-close] broker agreement not read", { applicationId, message: err instanceof Error ? err.message : String(err) });
+    }
+  }
   // The referral partner's fee: their rate on what the brokerage earns up front.
   let referral_partner: string | null = null;
   try {

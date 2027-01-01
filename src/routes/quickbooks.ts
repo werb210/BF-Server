@@ -21,7 +21,7 @@ import { rateLimitKeyFromRequest } from "../middleware/clientIp.js";
 import { logWarnSwallowed } from "../lib/logWarnSwallowed.js";
 import { qboConfigured, qboEnvironment, qboMissingSettings, qboReturnUrl } from "../services/quickbooks/qboConfig.js";
 import { authorizeUrl, exchangeCodeAndConnect, getConnection, revokeAndDisconnect } from "../services/quickbooks/qboClient.js";
-import { getInvoiceRow, getTaxCode, invoiceView, setTaxCode, syncFeeInvoice } from "../services/quickbooks/feeInvoices.js";
+import { getInvoiceRow, getInvoiceSettings, getTaxCode, invoiceView, listBankAccounts, saveInvoiceSettings, syncFeeInvoice } from "../services/quickbooks/feeInvoices.js";
 
 const router = Router();
 const admin = [auth, requireAuthorization({ roles: [ROLES.ADMIN] })];
@@ -88,6 +88,7 @@ router.get("/status", ...admin, safeHandler(async (_req: any, res: any) => {
     ok: true, configured: true, missing: [], environment: qboEnvironment(), connected: Boolean(conn),
     connection: conn ? { realmId: conn.realm_id, companyName: conn.company_name, connectedAt: iso(conn.connected_at), connectedByName, refreshExpiresAt: iso(conn.refresh_expires_at), environment: conn.environment } : null,
     taxCode: await getTaxCode(),
+    settings: await getInvoiceSettings(),
     invoices: counts.rows[0] ?? { open: 0, paid: 0, failed: 0 },
   });
 }));
@@ -151,12 +152,40 @@ router.post("/disconnect", ...admin, safeHandler(async (req: any, res: any) => {
 }));
 
 router.put("/settings", ...admin, safeHandler(async (req: any, res: any) => {
-  const raw = req.body?.taxCode;
-  if (raw !== null && raw !== undefined && typeof raw !== "string") return res.status(400).json({ ok: false, error: "invalid_tax_code" });
-  const code = typeof raw === "string" ? raw.trim() : "";
-  if (code && !/^[A-Za-z0-9_-]{1,40}$/.test(code)) return res.status(400).json({ ok: false, error: "invalid_tax_code", message: "Use the QuickBooks tax code id (letters and numbers)." });
-  await setTaxCode(code || null);
-  return res.json({ ok: true, taxCode: code || null });
+  const body = req.body ?? {};
+  const out: Record<string, unknown> = {};
+  if (body.taxCode !== undefined) {
+    if (body.taxCode !== null && typeof body.taxCode !== "string") return res.status(400).json({ ok: false, error: "invalid_tax_code" });
+    const code = typeof body.taxCode === "string" ? body.taxCode.trim() : "";
+    if (code && !/^[A-Za-z0-9_-]{1,40}$/.test(code)) return res.status(400).json({ ok: false, error: "invalid_tax_code", message: "Use the QuickBooks tax code id (letters and numbers)." });
+    out.taxCode = code || null;
+  }
+  // BF_SERVER_QBO_CLIENT_INVOICE_v1 - what the emailed invoice says about paying by wire, where wires are deposited, days to pay.
+  if (body.wireInstructions !== undefined) {
+    if (body.wireInstructions !== null && typeof body.wireInstructions !== "string") return res.status(400).json({ ok: false, error: "invalid_wire_instructions" });
+    const text = typeof body.wireInstructions === "string" ? body.wireInstructions.trim() : "";
+    if (text.length > 1000) return res.status(400).json({ ok: false, error: "invalid_wire_instructions", message: "Keep the wire instructions under 1,000 characters." });
+    out.wireInstructions = text || null;
+  }
+  if (body.depositAccountId !== undefined) {
+    const id = body.depositAccountId === null ? "" : String(body.depositAccountId).trim();
+    if (id && !/^[0-9]{1,20}$/.test(id)) return res.status(400).json({ ok: false, error: "invalid_deposit_account" });
+    out.depositAccountId = id || null;
+  }
+  if (body.dueDays !== undefined) {
+    const days = Number(body.dueDays);
+    if (!Number.isInteger(days) || days < 0 || days > 120) return res.status(400).json({ ok: false, error: "invalid_due_days", message: "Days to pay must be 0 to 120." });
+    out.dueDays = days;
+  }
+  const settings = await saveInvoiceSettings(out as any);
+  return res.json({ ok: true, taxCode: settings.taxCode, settings });
+}));
+
+router.get("/accounts", ...admin, safeHandler(async (_req: any, res: any) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!qboConfigured()) return res.status(409).json({ ok: false, error: "not_configured", message: "QuickBooks is not set up on the server." });
+  if (!(await getConnection())) return res.status(409).json({ ok: false, error: "not_connected", message: "Connect QuickBooks first." });
+  return res.json({ ok: true, accounts: await listBankAccounts() });
 }));
 
 /** The application, when it exists in the caller's silo. */

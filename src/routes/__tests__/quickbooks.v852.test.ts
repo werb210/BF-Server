@@ -152,13 +152,28 @@ describe("disconnect and settings", () => {
 
   it("saves or clears the tax code, and rejects junk", async () => {
     let r = await request(await app()).put("/api/quickbooks/settings").set("Authorization", admin()).send({ taxCode: "13" });
-    expect(r.body).toEqual({ ok: true, taxCode: "13" });
+    expect(r.body.ok).toBe(true);
     expect(callsMatching(h.query, /INSERT INTO settings/)[0]![1]).toEqual(["quickbooks.tax_code", "13"]);
     r = await request(await app()).put("/api/quickbooks/settings").set("Authorization", admin()).send({ taxCode: "" });
     expect(r.body.taxCode).toBeNull();
     expect(callsMatching(h.query, /DELETE FROM settings/)).toHaveLength(1);
     r = await request(await app()).put("/api/quickbooks/settings").set("Authorization", admin()).send({ taxCode: "'; drop" });
     expect(r.status).toBe(400);
+  });
+
+  // BF_SERVER_QBO_CLIENT_INVOICE_v1
+  it("saves the wire instructions, the deposit account and the days to pay, and rejects junk", async () => {
+    let r = await request(await app()).put("/api/quickbooks/settings").set("Authorization", admin())
+      .send({ wireInstructions: "  Wire to Boreal Financial  ", depositAccountId: "35", dueDays: 10 });
+    expect(r.status).toBe(200);
+    const saved = callsMatching(h.query, /INSERT INTO settings/).map((c) => c[1]);
+    expect(saved).toEqual([["quickbooks.wire_instructions", "Wire to Boreal Financial"], ["quickbooks.deposit_account", "35"], ["quickbooks.due_days", "10"]]);
+    r = await request(await app()).put("/api/quickbooks/settings").set("Authorization", admin()).send({ dueDays: 500 });
+    expect(r.status).toBe(400);
+    r = await request(await app()).put("/api/quickbooks/settings").set("Authorization", admin()).send({ depositAccountId: "abc" });
+    expect(r.status).toBe(400);
+    r = await request(await app()).put("/api/quickbooks/settings").set("Authorization", staff()).send({ dueDays: 10 });
+    expect(r.status).toBe(403);
   });
 });
 
@@ -184,23 +199,23 @@ describe("the application's invoice", () => {
     expect(r.body).toEqual({ ok: true, configured: false, invoice: null });
   });
 
-  it("Retry resets the attempts and syncs now", async () => {
+  it("Retry resets the attempts and syncs now: a payment made in QuickBooks reads back as paid", async () => {
     let paid = false;
     h.query.mockImplementation(answerBySql([
-      [/FROM applications a|FROM applications\s+WHERE id::text = \$1 AND/, { rows: [{ id: APP_ID }] }],
-      [/FROM media_fee_agreements WHERE application_id/, { rows: [{ status: "signed", fee_percent: null, fee_amount: null, signer_name: null, signer_email: null }] }],
-      [/FROM applications WHERE id::text/, { rows: [{ id: APP_ID, name: "N", requested_amount: "250000", funded_amount: "250000", funded_at: "2026-10-20T15:00:00Z", pipeline_state: "Accepted", metadata: {} }] }],
+      [/FROM applications\s+WHERE id::text = \$1 AND/, { rows: [{ id: APP_ID }] }],
+      [/FROM media_fee_agreements WHERE application_id/, { rows: [] }],
+      [/FROM applications a LEFT JOIN contacts/, { rows: [{ id: APP_ID, name: "N", requested_amount: "250000", funded_amount: "250000", funded_at: "2027-01-15T15:00:00Z", pipeline_state: "Funded", metadata: {}, contact_email: "c@client.example" }] }],
       [/SET status = 'paid'/, () => { paid = true; return { rows: [] }; }],
-      [/FROM qbo_fee_invoices WHERE application_id/, () => ({ rows: [paid ? { ...row, status: "paid", sync_state: "ok", last_error: null } : row] })],
+      [/FROM qbo_fee_invoices WHERE application_id/, () => ({ rows: [paid ? { ...row, status: "paid", sync_state: "ok", last_error: null } : { ...row, sent_at: "2027-01-15T15:00:00Z" }] })],
       [/FROM qbo_connections WHERE id/, { rows: [connectionRow()] }],
       [/INSERT INTO qbo_fee_invoices \(application_id, sync_state, lease_until/, { rows: [{ application_id: APP_ID }] }],
     ]));
-    const intuit = fakeIntuit();
+    const intuit = fakeIntuit([(c) => (c.method === "GET" && /\/invoice\/130$/.test(c.path) ? { body: { Invoice: { Id: "130", Balance: 0 } } } : undefined)]);
     vi.stubGlobal("fetch", intuit.fetchImpl);
     const r = await request(await app()).post(`/api/quickbooks/applications/${APP_ID}/retry`).set("Authorization", staff());
     expect(r.body).toMatchObject({ ok: true, action: "paid" });
     expect(r.body.invoice).toMatchObject({ status: "paid", syncState: "ok" });
     expect(callsMatching(h.query, /SET attempts = 0, sync_state = 'queued'/)).toHaveLength(1);
-    expect(intuit.calls.some((c) => c.path.endsWith("/payment"))).toBe(true);
+    expect(intuit.calls.some((c) => c.path.endsWith("/payment"))).toBe(false);
   });
 });

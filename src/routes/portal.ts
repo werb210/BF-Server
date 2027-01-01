@@ -1621,6 +1621,8 @@ router.patch(
       (await import("../services/quickbooks/qboHooks.js")).queueQboFeeInvoice(applicationId, "funded"); // BF_SERVER_v852_CALC_QBO
     }
     // BF_SERVER_v865_BROKER_TOOLS - the day the money moved, and the audit trail of the gate.
+    // BF_SERVER_QBO_CLIENT_INVOICE_v1 - the money has moved: the client's fee invoice goes out now.
+    if (status === ApplicationStage.FUNDED) (await import("../services/quickbooks/qboHooks.js")).queueQboFeeInvoice(applicationId, "funded");
     if (status === ApplicationStage.FUNDED && fundingGate) {
       await runQuery(`UPDATE applications SET funded_at = now(), updated_at = now() WHERE id::text = ($1)::text`, [applicationId]);
       const { audit } = await import("../brokerTools/common.js");
