@@ -4,7 +4,7 @@
 //   CLOSE    staff enter the client's fee on the Offer tab's "Close the deal" step (deal_revenue_lines, kinds client_fee /
 //            setup_fee). Without a broker agreement the close cannot be saved without it (routes/deals.ts).
 //   FUNDED   (applications.pipeline_state = 'Funded') -> find or create the QuickBooks customer, one invoice with a line per
-//            fee, due in N days, the wire instructions in the customer message, and QuickBooks emails it to the client.
+//            fee, due on receipt (no terms), the wire instructions in the customer message, and QuickBooks emails it to the client.
 //            A signed media fee agreement with no fee on the close still invoices at its terms x the funded amount.
 //   PAID     "Mark received" on the fee line records the wire in QuickBooks (recordWirePayment). A payment entered inside
 //            QuickBooks is read back: open invoices are checked hourly and a zero balance marks the invoice and lines paid.
@@ -27,7 +27,7 @@ export const ITEM_SETTING = "quickbooks.fee_item";
 export const WIRE_SETTING = "quickbooks.wire_instructions";
 export const DEPOSIT_SETTING = "quickbooks.deposit_account";
 export const DUE_DAYS_SETTING = "quickbooks.due_days";
-export const DEFAULT_DUE_DAYS = 15;
+export const DEFAULT_DUE_DAYS = 0; // Todd 2027-01-01: due the day it is issued, no terms
 export const REMIND_AFTER_DAYS = 7;
 export const TASK_AFTER_DAYS = 14;
 export const CHECK_EVERY_MINUTES = 60;

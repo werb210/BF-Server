@@ -45,7 +45,7 @@ function world(w: World, extra: SqlRule[] = []) {
     { id: "l-1", kind: "client_fee", description: "Broker fee (2% of funding)", expected_amount: "20800.00" },
     { id: "l-2", kind: "setup_fee", description: null, expected_amount: "500" },
   ];
-  const settings = w.settings ?? { "quickbooks.wire_instructions": "Wire to Boreal Financial, account on the invoice.", "quickbooks.due_days": "15", "quickbooks.deposit_account": "35" };
+  const settings = w.settings ?? { "quickbooks.wire_instructions": "Wire to Boreal Financial, account on the invoice.", "quickbooks.deposit_account": "35" };
   query.mockImplementation(answerBySql([
     ...extra,
     [/FROM media_fee_agreements WHERE application_id/, { rows: agreement ? [agreement] : [] }],
@@ -111,7 +111,7 @@ describe("at funding: one invoice, emailed with the wire instructions", () => {
     expect(intuit.calls).toHaveLength(0);
   });
 
-  it("invoices the close's client fee lines, due in 15 days, and QuickBooks emails it to the CRM contact", async () => {
+  it("invoices the close's client fee lines, due the day it is issued, and QuickBooks emails it to the CRM contact", async () => {
     world({});
     const intuit = fakeIntuit();
     const out = await syncFeeInvoice(APP_ID, deps(intuit.fetchImpl));
@@ -124,7 +124,7 @@ describe("at funding: one invoice, emailed with the wire instructions", () => {
     expect(invoice.body.Line.map((l: any) => [l.Description, l.Amount])).toEqual([["Broker fee (2% of funding)", 20800], ["Set-up fee", 500]]);
     expect(invoice.body.BillEmail).toEqual({ Address: "brandon@voss.example" });
     expect(invoice.body.CustomerMemo).toEqual({ value: "Wire to Boreal Financial, account on the invoice." });
-    expect(invoice.body.DueDate).toBe(new Date(Date.now() + 15 * DAY).toISOString().slice(0, 10));
+    expect(invoice.body.DueDate).toBe(new Date().toISOString().slice(0, 10)); // due on receipt, no terms
     expect(invoice.body.CurrencyRef).toBeUndefined();
 
     const send = posts(intuit, /\/invoice\/130\/send$/)[0]!;
